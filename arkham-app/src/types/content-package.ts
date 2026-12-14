@@ -5,6 +5,9 @@
  */
 export interface ContentPackageMeta {
   code: string;           // UUID生成的唯一标识ID
+  slug?: string;          // 稳定人类可读内容包标识（如 local-dev / TKXXX），用于卡牌 build_code 前缀
+  arkhambuild_image_base?: string; // 本地卡图 base URL（如 http://localhost:8080/img/arkham），导出时自动生成 image_url
+  arkhamhorror_homebrew_root?: string; // ArkhamHorror 本地图源根目录（如 .../ArkhamHorror/frontend/homebrew），AVIF 直出到此
   name: string;           // 名称
   description: string;    // 描述内容
   author: string;         // 作者
@@ -22,6 +25,7 @@ export interface ContentPackageMeta {
  */
 export interface ContentPackageCard {
   filename: string;    // 相对于工作目录的文件名
+  build_code?: string; // arkham.build / ArkhamHorror 链路使用的卡牌 code（:slug:NNN）
   version?: string;    // 卡牌版本号（读取自卡牌文件）
   front_url?: string;  // 卡牌正面图片URL（本地file://或远程http://）
   back_url?: string;   // 卡牌背面图片URL（本地file://或远程http://）

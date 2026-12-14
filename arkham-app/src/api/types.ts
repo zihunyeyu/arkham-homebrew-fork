@@ -177,6 +177,9 @@ export interface CardData {
   type?: string;
   name?: string;
   id?: string;
+  build_code?: string;      // arkham.build / ArkhamHorror 链路使用的卡牌 code（:slug:NNN）
+  signature_base?: string;
+  signature_variant?: string; // 签名卡变体：'' | '进阶' | '替换'（导出时写入 Advanced./Replacement. 标记）
   created_at?: string;
   version?: string;
   subtitle?: string;

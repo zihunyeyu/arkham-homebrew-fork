@@ -213,8 +213,8 @@ const handleUpdate = () => {
 
 <style scoped>
 .text-boundary-editor-card {
-  background: linear-gradient(135deg, rgba(102, 126, 234, 0.05), rgba(118, 75, 162, 0.05));
-  border: 1px solid rgba(102, 126, 234, 0.2);
+  background: linear-gradient(135deg, var(--blue-bg), var(--blue-bg));
+  border: 1px solid var(--blue-line);
 }
 
 .slider-container {

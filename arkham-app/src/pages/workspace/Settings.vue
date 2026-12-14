@@ -582,10 +582,11 @@ watch(() => githubConfig.github_token, () => {
 
 <style scoped>
 .settings-container {
+  box-sizing: border-box;
   padding: 2rem;
   height: 100%;
   overflow-y: auto;
-  background: #f8f9fa;
+  background: var(--bg-3);
 }
 
 .settings-content {
@@ -594,7 +595,7 @@ watch(() => githubConfig.github_token, () => {
 }
 
 .settings-content h2 {
-  color: #2c3e50;
+  color: var(--fg);
   margin-bottom: 2rem;
   font-size: 1.5rem;
 }
@@ -605,14 +606,14 @@ watch(() => githubConfig.github_token, () => {
   align-items: center;
   justify-content: center;
   padding: 4rem;
-  color: #6c757d;
+  color: var(--fg-2);
 }
 
 .loading-spinner {
   width: 40px;
   height: 40px;
-  border: 3px solid #e9ecef;
-  border-top: 3px solid #3498db;
+  border: 3px solid var(--line);
+  border-top: 3px solid var(--blue);
   border-radius: 50%;
   animation: spin 1s linear infinite;
   margin-bottom: 1rem;
@@ -634,14 +635,15 @@ watch(() => githubConfig.github_token, () => {
 }
 
 .settings-section {
-  background: white;
+  min-width: 0;
+  background: var(--bg-2);
   border-radius: 12px;
   padding: 1.5rem;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.1);
+  border: 1px solid var(--line);
 }
 
 .settings-section h3 {
-  color: #34495e;
+  color: var(--fg);
   margin: 0 0 1.5rem 0;
   font-size: 1.1rem;
   display: flex;
@@ -662,7 +664,7 @@ watch(() => githubConfig.github_token, () => {
 }
 
 .setting-item label {
-  color: #2c3e50;
+  color: var(--fg);
   font-weight: 500;
   font-size: 0.9rem;
 }
@@ -671,7 +673,10 @@ watch(() => githubConfig.github_token, () => {
 .setting-item input[type="password"],
 .setting-item select {
   padding: 0.5rem;
-  border: 2px solid #e1e8ed;
+  min-width: 0;
+  color: var(--fg);
+  background: var(--bg-2);
+  border: 1px solid var(--line-2);
   border-radius: 6px;
   font-size: 0.9rem;
 }
@@ -679,7 +684,7 @@ watch(() => githubConfig.github_token, () => {
 .setting-item input[type="text"]:focus,
 .setting-item input[type="password"]:focus,
 .setting-item select:focus {
-  border-color: #3498db;
+  border-color: var(--blue);
   outline: none;
 }
 
@@ -690,14 +695,14 @@ watch(() => githubConfig.github_token, () => {
 }
 
 .setting-description {
-  color: #6c757d;
+  color: var(--fg-2);
   font-size: 0.8rem;
   margin-top: 0.25rem;
   font-style: italic;
 }
 
 .link {
-  color: #3498db;
+  color: var(--blue);
   text-decoration: none;
 }
 
@@ -718,7 +723,7 @@ watch(() => githubConfig.github_token, () => {
 
 .verify-btn {
   padding: 0.5rem 1rem;
-  background: #3498db;
+  background: var(--blue);
   color: white;
   border: none;
   border-radius: 6px;
@@ -729,7 +734,7 @@ watch(() => githubConfig.github_token, () => {
 }
 
 .verify-btn:hover:not(:disabled) {
-  background: #2980b9;
+  background: var(--blue);
 }
 
 .verify-btn:disabled {
@@ -738,25 +743,25 @@ watch(() => githubConfig.github_token, () => {
 }
 
 .verify-btn.success {
-  background: #27ae60;
+  background: var(--green);
 }
 
 .verify-btn.success:hover {
-  background: #229954;
+  background: var(--green);
 }
 
 .verify-btn.error {
-  background: #e74c3c;
+  background: var(--red);
 }
 
 .error-hint {
-  color: #e74c3c;
+  color: var(--red);
   font-size: 0.8rem;
   font-weight: 500;
 }
 
 .success-hint {
-  color: #27ae60;
+  color: var(--green);
   font-size: 0.8rem;
   font-weight: 500;
 }
@@ -783,7 +788,7 @@ watch(() => githubConfig.github_token, () => {
 
 .refresh-btn {
   padding: 0.5rem 1rem;
-  background: #6c757d;
+  background: var(--fg-2);
   color: white;
   border: none;
   border-radius: 6px;
@@ -793,7 +798,7 @@ watch(() => githubConfig.github_token, () => {
 }
 
 .refresh-btn:hover:not(:disabled) {
-  background: #5a6268;
+  background: var(--bg-4);
 }
 
 .refresh-btn:disabled {
@@ -806,10 +811,9 @@ watch(() => githubConfig.github_token, () => {
   display: flex;
   gap: 1rem;
   justify-content: flex-end;
-  padding: 1rem 0;
-  background: white;
+  background: var(--bg-2);
   border-radius: 12px;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.1);
+  border: 1px solid var(--line);
   padding: 1.5rem;
 }
 
@@ -825,26 +829,26 @@ watch(() => githubConfig.github_token, () => {
 }
 
 .btn-primary {
-  background: #27ae60;
+  background: var(--green);
   color: white;
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: #219a52;
+  background: var(--green);
 }
 
 .btn-primary:disabled {
-  background: #95a5a6;
+  background: var(--fg-3);
   cursor: not-allowed;
 }
 
 .btn-secondary {
-  background: #6c757d;
+  background: var(--fg-2);
   color: white;
 }
 
 .btn-secondary:hover:not(:disabled) {
-  background: #5a6268;
+  background: var(--bg-4);
 }
 
 .btn-secondary:disabled {
@@ -875,11 +879,11 @@ watch(() => githubConfig.github_token, () => {
 }
 
 .error-message {
-  background: #e74c3c;
+  background: var(--red);
 }
 
 .success-message {
-  background: #27ae60;
+  background: var(--green);
 }
 
 .close-error {
@@ -909,6 +913,7 @@ watch(() => githubConfig.github_token, () => {
   .token-input-container,
   .repo-selector,
   .directory-selector {
+    align-items: stretch;
     flex-direction: column;
     gap: 0.5rem;
   }

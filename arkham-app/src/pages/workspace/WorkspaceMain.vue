@@ -9,6 +9,7 @@
       ref="fileTreeRef"
       @toggle="toggleFileTree"
       @go-back="goBack"
+      @open-templates="openTemplates"
       @file-select="handleFileSelect"
     />
 
@@ -24,18 +25,20 @@
     <FormEditPanel
       ref="formEditPanelRef"
       :show-file-tree="showFileTree && shouldShowFileTree"
-      :show-image-preview="showImagePreview && shouldShowImagePreview"
       :selected-file="selectedFile"
       :is-mobile="isMobile"
-      :unsaved-files-count="unsavedFilesCache.size"
+      :unsaved-files-count="unsavedFilePaths.length"
+      :active="active && !confirmExit && !batchSaving && !showTemplateGallery"
+      :batch-saving="batchSaving"
+      @show-preview="showPreview"
       @toggle-file-tree="toggleFileTree"
-      @toggle-image-preview="toggleImagePreview"
+      @create-card="createCard"
       @update-preview-image="updatePreviewImage"
       @update-preview-side="updatePreviewSide"
       @update-preview-loading="updatePreviewLoading"
       @refresh-file-tree="refreshFileTree"
       @save-to-cache="saveToCache"
-      @load-from-cache="handleLoadFromCache"
+      :read-draft="loadFromCache"
       @clear-cache="clearCache"
       @trigger-save-all="saveAllUnsaved"
     />
@@ -60,73 +63,86 @@
       @toggle="toggleImagePreview"
       @update-side="updatePreviewSideFromImage"
       ref="imagePreviewRef"
-    />
+      :compact="selectedFile?.type === 'card'"
+      @expand="showPreview"
+    >
+      <nav v-if="selectedFile?.type === 'card' && formEditPanelRef?.sectionOptions.length"
+        class="section-links" :aria-label="t('cardEditor.nav.jump')">
+        <h3>{{ t('cardEditor.nav.jump') }}</h3>
+        <button v-for="section in formEditPanelRef.sectionOptions" :key="section.key" type="button"
+          :aria-current="formEditPanelRef.activeSection === section.key ? 'location' : undefined"
+          @click="formEditPanelRef.scrollToSection(section.key)">
+          <component :is="section.icon" />{{ section.label }}
+        </button>
+      </nav>
+    </ImagePreviewPanel>
 
     <!-- 拖拽时的遮罩层 -->
     <div v-if="isResizing" class="resize-overlay"></div>
 
-    <!-- 移动端浮动按钮 -->
-    <div v-if="isMobile" class="mobile-controls">
-      <button 
-        v-if="!shouldShowFileTree && showFileTree"
-        class="mobile-button file-tree-btn"
-        @click="toggleMobileFileTree"
-      >
-        📁
-      </button>
-      <button 
-        v-if="!shouldShowImagePreview && showImagePreview && currentImage"
-        class="mobile-button image-preview-btn"
-        @click="toggleMobileImagePreview"
-      >
-        🖼️
-      </button>
-    </div>
+    <!-- 2.0 模板库 -->
+    <TemplateGallery
+      v-model:show="showTemplateGallery"
+      :creating="creatingTemplate"
+      :blank-name="templateBlankName"
+      @create="handleTemplateCreate"
+    />
 
     <!-- 移动端全屏模态框 -->
-    <div v-if="showMobileFileTree" class="mobile-modal" @click="closeMobileFileTree">
-      <div class="mobile-modal-content file-tree-modal" @click.stop>
-        <div class="modal-header">
-          <h3>{{ $t('workspaceMain.fileTree.title') }}</h3>
-          <button class="close-btn" @click="closeMobileFileTree">{{ $t('workspaceMain.modals.close') }}</button>
-        </div>
+    <n-modal v-model:show="showMobileFileTree" transform-origin="center">
+      <div class="mobile-modal-content file-tree-modal" role="dialog" aria-modal="true"
+        :aria-label="t('workspaceMain.fileTree.title')">
         <FileTreePanel
           :width="'100%'"
           :selected-file="selectedFile"
           :unsaved-file-paths="unsavedFilePaths"
           ref="mobileFileTreeRef"
+          @toggle="closeMobileFileTree"
+          @open-templates="openTemplates"
           @file-select="handleMobileFileSelect"
           @go-back="goBack"
         />
       </div>
-    </div>
+    </n-modal>
 
-    <div v-if="showMobileImagePreview" class="mobile-modal" @click="closeMobileImagePreview">
-      <div class="mobile-modal-content image-modal" @click.stop>
-        <!-- 移除重复标题，只保留关闭按钮 -->
-        <div class="modal-header-simple">
-          <button class="close-btn" @click="closeMobileImagePreview">{{ $t('workspaceMain.modals.close') }}</button>
-        </div>
+    <n-modal v-model:show="previewDialogOpen" transform-origin="center">
+      <div class="mobile-modal-content image-modal" role="dialog" aria-modal="true"
+        :aria-label="t('workspaceMain.imagePreview.title')">
         <ImagePreviewPanel
           :width="'100%'"
           :current-image="currentImage"
           :image-key="typeof selectedFile?.path === 'string' ? selectedFile.path : null"
           :current-side="currentPreviewSide"
-          :is-mobile="true"
+          :is-mobile="!shouldShowImagePreview"
           :is-loading="imagePreviewLoading"
           @update-side="updatePreviewSideFromImage"
+          @toggle="closePreviewDialog"
           ref="mobileImagePreviewRef"
         />
       </div>
-    </div>
+    </n-modal>
+    <n-modal v-model:show="confirmExit" preset="card" style="width: min(420px, 92vw)"
+      :title="t('workspaceMain.exit.title')" :mask-closable="!batchSaving" :closable="!batchSaving" :close-on-esc="!batchSaving">
+      <p>{{ t('workspaceMain.exit.hint', { count: unsavedFilePaths.length }) }}</p>
+      <ul class="unsaved-list"><li v-for="path in unsavedFilePaths" :key="path">{{ path }}</li></ul>
+      <template #footer>
+        <n-space justify="end">
+          <n-button type="error" text :disabled="batchSaving" @click="emit('go-back')">{{ t('workspaceMain.exit.discard') }}</n-button>
+          <n-button :disabled="batchSaving" @click="confirmExit = false">{{ t('workspaceMain.exit.stay') }}</n-button>
+          <n-button type="primary" :loading="batchSaving" @click="saveAndExit">{{ t('workspaceMain.exit.save') }}</n-button>
+        </n-space>
+      </template>
+    </n-modal>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed } from 'vue';
+import { ref, nextTick, onMounted, onUnmounted, computed, watch } from 'vue';
 import { useMessage } from 'naive-ui';
 import { useI18n } from 'vue-i18n';
 import type { TreeOption } from 'naive-ui';
+import TemplateGallery from '@/components/TemplateGallery.vue';
+import type { TemplateCard } from '@/config/cardTemplates';
 import FileTreePanel from '@/components/FileTreePanel.vue';
 import FormEditPanel from '@/components/FormEditPanel.vue';
 import ImagePreviewPanel from '@/components/ImagePreviewPanel.vue';
@@ -134,15 +150,19 @@ import ResizeSplitter from '@/components/ResizeSplitter.vue';
 import { WorkspaceService } from '@/api';
 
 // Props
-defineProps<{
+const props = defineProps<{
   mode: 'file' | 'folder';
   projectPath?: string;
   projectName?: string;
+  pendingOpenCard?: string | null;
+  active: boolean;
 }>();
 
 // Emits
 const emit = defineEmits<{
   'go-back': [];
+  'update-current-file': [name: string];
+  'update-panels': [state: { fileTree: boolean; preview: boolean }];
 }>();
 
 const message = useMessage();
@@ -150,12 +170,12 @@ const { t } = useI18n();
 
 // 响应式断点
 const BREAKPOINT_LARGE = 1200;  // 隐藏文件树的断点
-const BREAKPOINT_MEDIUM = 800;  // 隐藏图片预览的断点
+const BREAKPOINT_MEDIUM = 1000;  // 隐藏图片预览的断点
 const BREAKPOINT_MOBILE = 768;  // 移动端断点
 
 // 窗口尺寸状态
 const windowWidth = ref(window.innerWidth);
-const isMobile = computed(() => windowWidth.value < BREAKPOINT_MOBILE);
+const isMobile = computed(() => windowWidth.value <= BREAKPOINT_MOBILE);
 
 // 基于窗口大小的显示控制
 const shouldShowFileTree = computed(() => {
@@ -167,20 +187,50 @@ const shouldShowImagePreview = computed(() => {
 });
 
 // 布局控制
-const showFileTree = ref(true);
-const showImagePreview = ref(true);
-const fileTreeWidth = ref(280);
-const imageWidth = ref(500);
+// 面板显隐与上次打开的文件：持久化到 localStorage，重进工作区保持原样
+const PANEL_KEY = 'arkham-app-workspace-panels';
+const LAST_FILE_KEY = 'arkham-app-last-file:' + props.projectPath;
+
+const savedPanels = (() => {
+  try { return JSON.parse(localStorage.getItem(PANEL_KEY) || 'null'); } catch { return null; }
+})();
+const showFileTree = ref(savedPanels?.fileTree ?? true);
+const showImagePreview = ref(savedPanels?.preview ?? true);
+watch([showFileTree, showImagePreview], () => {
+  localStorage.setItem(PANEL_KEY, JSON.stringify({
+    fileTree: showFileTree.value,
+    preview: showImagePreview.value,
+  }));
+});
+const fileTreeWidth = ref(268);
+const customWidth = ref<number>();
+const imageWidth = computed(() => customWidth.value ?? Math.round(Math.max(270, Math.min(360, windowWidth.value * 0.21))));
 
 // 移动端模态框控制
 const showMobileFileTree = ref(false);
-const showMobileImagePreview = ref(false);
+const previewDialogOpen = ref(false);
+watch(
+  [showFileTree, showImagePreview, shouldShowFileTree, shouldShowImagePreview, showMobileFileTree, previewDialogOpen],
+  () => emit('update-panels', {
+    fileTree: shouldShowFileTree.value ? showFileTree.value : showMobileFileTree.value,
+    preview: shouldShowImagePreview.value ? showImagePreview.value : previewDialogOpen.value
+  }), { immediate: true }
+);
 
 // 文件选择
 const selectedFile = ref<TreeOption | null>(null);
+watch(selectedFile, (f) => {
+  const name = (f as any)?.label || (f as any)?.key || '';
+  emit('update-current-file', String(name));
+  const p = (f as any)?.path;
+  if (p && String(p).endsWith('.card')) {
+    localStorage.setItem(LAST_FILE_KEY, String(p));
+  }
+});
 
 // 图片预览
-const currentImage = ref('');
+type PreviewImage = string | { front: string; back?: string };
+const currentImage = ref<PreviewImage>('');
 const currentPreviewSide = ref<'front' | 'back'>('front');
 
 // 图片预览加载状态
@@ -195,23 +245,86 @@ const mobileImagePreviewRef = ref();
 const unsavedFilesCache = ref<Map<string, any>>(new Map());
 
 // 计算未保存文件路径列表（用于FileTreePanel显示"*"）
-const unsavedFilePaths = computed(() => Array.from(unsavedFilesCache.value.keys()));
+const unsavedFilePaths = computed(() => {
+  const paths = new Set(unsavedFilesCache.value.keys());
+  const path = selectedFile.value?.path;
+  if (typeof path === 'string' && formEditPanelRef.value?.hasUnsavedChanges) paths.add(path);
+  return [...paths];
+});
+const confirmExit = ref(false);
+const batchSaving = ref(false);
+const preventLostEdits = (event: BeforeUnloadEvent) => {
+  if (!unsavedFilePaths.value.length && !batchSaving.value && !formEditPanelRef.value?.saving) return;
+  event.preventDefault();
+  event.returnValue = true;
+};
+
+watch(() => props.active, active => {
+  if (!active) {
+    showMobileFileTree.value = false;
+    previewDialogOpen.value = false;
+  }
+});
+
+const showPreview = () => { previewDialogOpen.value = true; };
 
 // 窗口大小变化监听
 const handleResize = () => {
   windowWidth.value = window.innerWidth;
   
-  // 当窗口变大时，关闭移动端模态框
-  if (!isMobile.value) {
-    showMobileFileTree.value = false;
-    showMobileImagePreview.value = false;
+  if (shouldShowFileTree.value) closeMobileFileTree();
+};
+
+// 模板草稿独立于文件树，切换到移动布局时仍保留正在编辑的内容。
+const showTemplateGallery = ref(false);
+const creatingTemplate = ref(false);
+const templateParent = ref<string>();
+const templateBlankName = ref<string>();
+function openTemplates(parent?: string, blankName?: string) {
+  templateBlankName.value = blankName;
+  templateParent.value = parent === '.' ? undefined : parent;
+  showTemplateGallery.value = true;
+}
+
+const handleTemplateCreate = async (payload: { card: TemplateCard; name: string }) => {
+  if (creatingTemplate.value) return;
+  creatingTemplate.value = true;
+  try {
+    const fileName = `${payload.name}.card`;
+    const parentPath = templateParent.value;
+    const content = JSON.stringify(payload.card, null, 2);
+    await WorkspaceService.createFile(fileName, content, parentPath);
+
+    const newPath = parentPath ? `${parentPath}/${fileName}` : fileName;
+    const newNode = {
+      label: fileName,
+      key: newPath,
+      type: 'card',
+      path: newPath,
+      card_type: String(payload.card.type ?? '')
+    };
+    fileTreeRef.value?.addCreatedCard(parentPath, newNode);
+    await handleFileSelect([newPath], newNode);
+    closeMobileFileTree();
+    showTemplateGallery.value = false;
+    message.success(t('workspaceMain.fileTree.template.created'));
+  } catch (error: any) {
+    console.error('从模板创建卡牌失败:', error);
+    message.error(`${t('workspaceMain.fileTree.template.createFailed')}: ${error?.message ?? error}`);
+  } finally {
+    creatingTemplate.value = false;
   }
-  
-  // 自适应调整面板宽度
-  if (windowWidth.value < 1024) {
-    fileTreeWidth.value = Math.min(fileTreeWidth.value, 250);
-    imageWidth.value = Math.min(imageWidth.value, 400);
-  }
+};
+
+// 普通新建仍复用文件树的创建对话框。
+const createCard = async (kind: 'card' | 'template') => {
+  if (kind === 'template') return openTemplates();
+  if (shouldShowFileTree.value) showFileTree.value = true;
+  else showMobileFileTree.value = true;
+  await nextTick();
+  const tree = shouldShowFileTree.value ? fileTreeRef : mobileFileTreeRef;
+  if (tree.value) tree.value.handleCreateSelect(kind);
+  else watch(tree, panel => panel?.handleCreateSelect(kind), { once: true });
 };
 
 // 移动端控制函数
@@ -223,44 +336,49 @@ const closeMobileFileTree = () => {
   showMobileFileTree.value = false;
 };
 
-const toggleMobileImagePreview = () => {
-  showMobileImagePreview.value = true;
-};
-
-const closeMobileImagePreview = () => {
-  showMobileImagePreview.value = false;
+const closePreviewDialog = () => {
+  previewDialogOpen.value = false;
 };
 
 const handleMobileFileSelect = async (keys: Array<string | number>, option?: TreeOption) => {
   // 处理文件选择
   await handleFileSelect(keys, option);
 
-  // 只有选择 .card 文件时才关闭模态框并返回编辑界面
-  if (option && option.type === 'card') {
+  // 图片转到预览，卡牌进入表单。
+  if (option && isImageFile(option) && currentImage.value) {
+    closeMobileFileTree();
+    if (!shouldShowImagePreview.value) previewDialogOpen.value = true;
+    else showImagePreview.value = true;
+  } else if (option?.type === 'card') {
     // 关闭移动端文件树模态框
     closeMobileFileTree();
   }
-  // 其他类型的文件（文件夹、图片等）不关闭模态框，允许用户继续浏览
+  // 文件夹保持打开，允许继续浏览。
 };
 
 const toggleFileTree = () => {
-  if (isMobile.value && !shouldShowFileTree.value) {
-    toggleMobileFileTree();
+  if (!shouldShowFileTree.value) {
+    showMobileFileTree.value ? closeMobileFileTree() : toggleMobileFileTree();
   } else {
     showFileTree.value = !showFileTree.value;
   }
 };
 
 const toggleImagePreview = () => {
-  if (isMobile.value && !shouldShowImagePreview.value) {
-    toggleMobileImagePreview();
+  if (!shouldShowImagePreview.value) {
+    previewDialogOpen.value ? closePreviewDialog() : showPreview();
   } else {
     showImagePreview.value = !showImagePreview.value;
   }
 };
 
+// 注意：必须放在两个函数都定义之后，否则 setup 期间触发 TDZ 报错，整个工作区渲染不出来
+defineExpose({ toggleFileTree, toggleImagePreview, requestExit: () => goBack() });
+
 const goBack = () => {
-  emit('go-back');
+  if (batchSaving.value || formEditPanelRef.value?.saving) return;
+  if (unsavedFilePaths.value.length) confirmExit.value = true;
+  else emit('go-back');
 };
 
 // 检查是否是图片文件
@@ -296,12 +414,18 @@ const loadImageFromPath = async (imagePath: string): Promise<string | null> => {
 };
 
 const handleFileSelect = async (keys: Array<string | number>, option?: TreeOption) => {
+  if (batchSaving.value || formEditPanelRef.value?.saving) {
+    message.info(t('workspaceMain.exit.saving'));
+    return;
+  }
+  if (option?.path && selectedFile.value?.path === option.path && option.type === 'card' && !formEditPanelRef.value?.loadFailed) return;
   selectedFile.value = option || null;
+  currentImage.value = '';
   
   if (option && isImageFile(option)) {
     if (option.path) {
       const imageData = await loadImageFromPath(option.path);
-      if (imageData) {
+      if (imageData && selectedFile.value?.path === option.path) {
         currentImage.value = imageData;
         // 移除手动调用 fitToContainer
       }
@@ -316,12 +440,27 @@ const handleFileSelect = async (keys: Array<string | number>, option?: TreeOptio
   }
 };
 
-const updatePreviewImage = (imageBase64: string) => {
-  currentImage.value = imageBase64;
-  // 【重要修改】 移除这里的 fitToContainer 调用
-  // 因为子组件现在会根据 imageKey 的变化自动处理
-  // const previewRef = shouldShowImagePreview.value ? imagePreviewRef : mobileImagePreviewRef;
-  // previewRef.value?.fitToContainer();
+// 从内容包卡片管理跳转过来：选中指定卡牌文件
+watch(
+  () => props.pendingOpenCard,
+  (filename) => {
+    if (!filename) return;
+    const option: TreeOption = {
+      label: filename.split('/').pop() || filename,
+      key: filename,
+      type: 'card',
+      path: filename,
+      level: 1,
+      mtime: 0,
+      size: 0,
+    };
+    handleFileSelect([filename], option);
+  },
+  { immediate: true }
+);
+
+const updatePreviewImage = (image: PreviewImage) => {
+  currentImage.value = image;
 };
 
 // 处理图片预览加载状态更新
@@ -385,39 +524,22 @@ const clearCache = (filePath: string) => {
 
 // 保存所有未保存的文件
 const saveAllUnsaved = async () => {
-  if (unsavedFilesCache.value.size === 0) {
-    message.info(t('workspaceMain.messages.noUnsavedFiles'));
-    return;
-  }
-
-  const unsavedPaths = Array.from(unsavedFilesCache.value.keys());
-  console.log(`💾 开始保存所有未保存文件，共 ${unsavedPaths.length} 个`);
-
-  if (formEditPanelRef.value?.saveAllUnsaved) {
-    await formEditPanelRef.value.saveAllUnsaved(unsavedPaths, unsavedFilesCache.value);
+  const panel = formEditPanelRef.value;
+  if (!panel || batchSaving.value || panel.saving) return false;
+  batchSaving.value = true;
+  try {
+    // 当前卡面可能比切换文件前的快照更新，优先保存编辑器中的实时内容。
+    if (panel.hasUnsavedChanges && !await panel.saveCard()) return false;
+    const paths = Array.from(unsavedFilesCache.value.keys());
+    if (paths.length) await panel.saveAllUnsaved(paths, unsavedFilesCache.value);
+    return unsavedFilePaths.value.length === 0;
+  } finally {
+    batchSaving.value = false;
   }
 };
 
-// 【新增】处理从暂存加载的请求
-const handleLoadFromCache = async (filePath: string) => {
-  if (!filePath) return;
-
-  console.log(`🔍 检查文件是否有暂存: ${filePath}`);
-
-  // 检查是否有暂存数据
-  const cachedData = loadFromCache(filePath);
-
-  if (cachedData && formEditPanelRef.value?.loadFromCacheData) {
-    // 从暂存加载
-    console.log(`📂 从暂存加载文件: ${filePath}`);
-    await formEditPanelRef.value.loadFromCacheData(cachedData);
-  } else {
-    // 正常从文件系统加载
-    console.log(`📁 从文件系统加载: ${filePath}`);
-    if (formEditPanelRef.value?.loadCardData) {
-      await formEditPanelRef.value.loadCardData();
-    }
-  }
+const saveAndExit = async () => {
+  if (await saveAllUnsaved()) emit('go-back');
 };
 
 // 拖拽调整大小相关代码保持不变
@@ -462,7 +584,7 @@ const handleResizeEvent = (event: MouseEvent) => {
       fileTreeWidth.value = newWidth;
     } else if (resizeType.value === 'form') {
       const newWidth = Math.max(250, Math.min(700, startWidth - deltaX));
-      imageWidth.value = newWidth;
+      customWidth.value = newWidth;
     }
   });
 };
@@ -482,11 +604,20 @@ const stopResize = () => {
 };
 
 onMounted(() => {
+  window.addEventListener('beforeunload', preventLostEdits);
   window.addEventListener('resize', handleResize, { passive: true });
   handleResize(); // 初始化
+
+  // 恢复上次打开的文件（只恢复 .card）
+  const last = localStorage.getItem(LAST_FILE_KEY);
+  if (last && last.endsWith('.card') && !selectedFile.value) {
+    const label = last.split('/').pop() || last;
+    selectedFile.value = { key: last, path: last, type: 'card', label, isLeaf: true } as any;
+  }
 });
 
 onUnmounted(() => {
+  window.removeEventListener('beforeunload', preventLostEdits);
   window.removeEventListener('resize', handleResize);
   document.removeEventListener('mousemove', handleResizeEvent);
   document.removeEventListener('mouseup', stopResize);
@@ -498,6 +629,7 @@ onUnmounted(() => {
 
 <!-- style 部分保持不变 -->
 <style scoped>
+.unsaved-list { max-height: 32vh; overflow: auto; overflow-wrap: anywhere; padding-left: 20px; color: var(--fg-2); }
 :root {
   --resize-transition: 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
@@ -507,7 +639,7 @@ onUnmounted(() => {
   height: 100%;
   width: 100%;
   overflow: hidden;
-  background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
+  background: var(--bg);
   position: relative;
 }
 
@@ -528,222 +660,36 @@ onUnmounted(() => {
   pointer-events: all;
 }
 
-/* 移动端浮动按钮 */
-.mobile-controls {
-  position: fixed;
-  bottom: 20px;
-  right: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  z-index: 1000;
-}
-
-.mobile-button {
-  width: 50px;
-  height: 50px;
-  border-radius: 50%;
-  background: #2080f0;
-  color: white;
-  border: none;
-  font-size: 20px;
-  cursor: pointer;
-  box-shadow: 0 4px 12px rgba(32, 128, 240, 0.3);
-  transition: all 0.3s ease;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.mobile-button:hover {
-  background: #1c6dd0;
-  transform: translateY(-2px);
-  box-shadow: 0 6px 16px rgba(32, 128, 240, 0.4);
-}
-
-.mobile-button:active {
-  transform: translateY(0);
-}
-
-/* 移动端模态框 */
-.mobile-modal {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100vw;
-  height: 100vh;
-  background: rgba(0, 0, 0, 0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 2000;
-  padding: 20px;
-  box-sizing: border-box;
-}
-
 .mobile-modal-content {
-  background: white;
-  border-radius: 12px;
-  width: 100%;
-  height: 100%;
-  max-width: 98vw;
-  max-height: 98vh;
-  display: flex;
-  flex-direction: column;
+  width: calc(100vw - 24px);
+  height: 92vh;
+  height: 92dvh;
   overflow: hidden;
-  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3);
-  box-sizing: border-box;
-  position: relative;
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow);
 }
-
-.modal-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 16px 20px;
-  border-bottom: 1px solid #e5e7eb;
-  background: #f9fafb;
-  border-radius: 12px 12px 0 0;
+.file-tree-modal { max-width: 480px; }
+.image-modal { max-width: 1100px; }
+.section-links {
+  padding: 14px 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(108px, 100%), 1fr));
+  gap: 4px;
+  border-top: 1px solid var(--line);
+  background: var(--bg-2);
 }
-
-.modal-header h3 {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-  color: #374151;
-}
-
-/* 简化的模态框头部 - 只有关闭按钮 */
-.modal-header-simple {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  padding: 8px 12px;
-  background: rgba(255, 255, 255, 0.95);
-  backdrop-filter: blur(10px);
-  border-radius: 12px 12px 0 0;
-  position: absolute;
-  top: 0;
-  right: 0;
-  left: 0;
-  z-index: 10;
-}
-
-.close-btn {
-  background: rgba(255, 255, 255, 0.9);
-  border: 1px solid rgba(226, 232, 240, 0.8);
-  font-size: 20px;
-  color: #6b7280;
-  cursor: pointer;
-  padding: 6px 10px;
-  border-radius: 8px;
-  transition: all 0.2s ease;
-  min-width: 36px;
-  min-height: 36px;
+.section-links h3 { grid-column: 1 / -1; font-size: var(--fs-sm); margin: 0 6px 6px; font-weight: 600; }
+.section-links button {
   display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 8px;
+  text-align: left;
+  font-size: var(--fs-sm);
+  color: var(--fg-2);
+  padding: 8px;
+  border-radius: var(--r);
 }
-
-.close-btn:hover {
-  background: rgba(241, 245, 249, 0.95);
-  border-color: rgba(203, 213, 225, 0.8);
-  color: #374151;
-}
-
-.file-tree-modal {
-  max-width: 95vw;
-  max-height: 80vh;
-}
-
-.image-modal {
-  max-width: 95vw;
-  max-height: 95vh;
-  width: 95vw;
-  height: 95vh;
-}
-
-/* 响应式布局 */
-@media (max-width: 1200px) {
-  /* 在此断点隐藏文件树 */
-}
-
-@media (max-width: 800px) {
-  /* 在此断点隐藏图片预览 */
-}
-
-@media (max-width: 768px) {
-  .workspace-main-container {
-    flex-direction: column;
-    height: 100%;
-    width: 100%;
-  }
-
-  /* 移动端样式调整 */
-  .mobile-controls {
-    bottom: 90px; /* 避免与底部导航冲突 */
-  }
-
-  .mobile-modal {
-    padding: 10px;
-  }
-
-  .mobile-modal-content {
-    max-width: 95vw;
-    max-height: 95vh;
-  }
-
-  .file-tree-modal {
-    max-width: 95vw;
-    max-height: 85vh; /* 增加最大高度限制 */
-    height: 85vh; /* 设置固定高度确保滚动容器正常工作 */
-  }
-
-  .image-modal {
-    max-width: 98vw;
-    max-height: 98vh;
-    width: 98vw;
-    height: 98vh;
-  }
-}
-
-/* 超小屏幕适配 */
-@media (max-width: 480px) {
-  .mobile-button {
-    width: 45px;
-    height: 45px;
-    font-size: 18px;
-  }
-
-  .mobile-controls {
-    bottom: 80px;
-    right: 15px;
-  }
-
-  .modal-header {
-    padding: 12px 16px;
-  }
-
-  .modal-header h3 {
-    font-size: 16px;
-  }
-
-  .file-tree-modal {
-    max-width: 90vw;
-    max-height: 80vh; /* 增加高度限制 */
-    height: 80vh; /* 设置固定高度 */
-  }
-
-  .image-modal {
-    max-width: 98vw;
-    max-height: 98vh;
-    width: 98vw;
-    height: 98vh;
-  }
-
-  /* 确保模态框内容在小屏幕上不溢出 */
-  .mobile-modal-content {
-    box-sizing: border-box;
-  }
-}
+.section-links button:hover { background: var(--bg-3); }
+.section-links button[aria-current] { color: var(--blue); background: var(--blue-bg); }
+.section-links :deep(.n-icon) { flex: none; font-size: 16px; }
 </style>

@@ -1,30 +1,25 @@
 <template>
     <div class="card-side-editor">
         <!-- 卡牌类型选择 -->
-        <n-card :ref="setCardTypeSection" :title="sideTitle" size="small" class="form-card">
-            <div class="form-row">
-                <!-- 语言选择 - 左列 -->
-                <div class="form-field layout-half">
-                    <n-form-item :label="$t('cardEditor.panel.language')">
+        <n-card :ref="setCardTypeSection" :aria-label="sideTitle" size="small" class="form-card">
+            <div class="card-basics">
+                <div class="form-field">
+                    <n-form-item :show-feedback="false" :label="$t('cardEditor.panel.language')">
                         <n-select v-model:value="currentLanguage" :options="languageOptions"
                             :placeholder="$t('cardEditor.panel.selectLanguage')" @update:value="updateLanguage" />
                     </n-form-item>
                 </div>
 
-                <!-- 卡牌类型选择 - 右列 -->
-                <div class="form-field layout-half">
-                    <n-form-item :label="$t('cardEditor.panel.selectCardType')">
+                <div class="form-field">
+                    <n-form-item :show-feedback="false" :label="$t('cardEditor.panel.selectCardType')">
                         <n-select v-model:value="currentSideType" :options="cardTypeOptions"
                             :placeholder="$t('cardEditor.panel.selectCardType')"
                             @update:value="onCardTypeChange" />
                     </n-form-item>
                 </div>
-            </div>
 
-            <!-- 第二行：卡图版本（除卡背外的所有卡型都可选择） -->
-            <div class="form-row" v-if="supportsArtVersion && side === 'front'" style="margin-bottom: 0;">
-                <div class="form-field layout-half">
-                    <n-form-item :label="$t('cardEditor.panel.artVersion')">
+                <div v-if="supportsArtVersion && side === 'front'" class="form-field">
+                    <n-form-item :show-feedback="false" :label="$t('cardEditor.panel.artVersion')">
                         <n-select :value="effectiveArtVersion" :options="artVersionOptions"
                             @update:value="updateSideData('art_version', $event)" />
                     </n-form-item>
@@ -33,7 +28,7 @@
         </n-card>
 
         <!-- 动态表单 -->
-        <n-card :ref="setPropertiesSection" v-if="currentSideType && currentFormConfig" :title="$t('cardEditor.panel.cardProperties')"
+        <n-card :ref="setPropertiesSection" v-if="currentSideType && currentFormConfig" :title="fieldGroupTabs.length ? undefined : $t('cardEditor.panel.cardProperties')"
             size="small" class="form-card">
             <n-form ref="dynamicFormRef" :model="sideCardData" label-placement="top" size="small">
                 <n-tabs v-if="fieldGroupTabs.length" v-model:value="activeFieldGroup" type="line" :animated="false">
@@ -41,6 +36,13 @@
                         :tab="$t(`cardEditor.groups.${tab.key}`)" display-directive="if">
                         <transition name="card-props-fade" mode="out-in">
                             <div :key="tab.key">
+                                <!-- 高级文本布局：只放在「文本内容」tab（原来是一个独立卡片） -->
+                                <div v-if="tab.key === 'text'" :ref="setTextLayoutSection"
+                                    style="display: flex; justify-content: flex-end; margin-bottom: var(--sp3);">
+                                    <n-button @click="showTextBoundaryModal = true" size="small" type="primary" secondary>
+                                        {{ $t('cardEditor.panel.advancedTextLayout') }}
+                                    </n-button>
+                                </div>
                                 <div v-for="(row, rowIndex) in fieldGroupRows[tab.key] || []" :key="rowIndex" class="form-row">
                                     <div v-for="field in row"
                                         :key="field.key + (field.index !== undefined ? `_${field.index}` : '')"
@@ -127,9 +129,11 @@
                 </div>
             </n-form>
 
-            <!-- 插画布局设置展开按钮 -->
-            <n-divider v-if="sideCardData.picture_base64" style="margin: 16px 0 12px 0;" />
-            <div v-if="sideCardData.picture_base64" style="display: flex; justify-content: center;">
+            <!-- 插画布局设置展开按钮：只放在「插画与素材」tab -->
+            <n-divider v-if="sideCardData.picture_base64 && activeFieldGroup === 'art'"
+                style="margin: var(--sp4) 0 var(--sp3) 0;" />
+            <div v-if="sideCardData.picture_base64 && activeFieldGroup === 'art'"
+                style="display: flex; justify-content: center;">
                 <n-button
                     type="primary"
                     secondary
@@ -165,18 +169,15 @@
                 @update:layout="updateIllustrationLayout" />
         </div>
 
-        <!-- 高级文本布局编辑器 -->
-        <n-card :ref="setTextLayoutSection" v-if="currentSideType" :title="$t('cardEditor.panel.advancedTextLayout')" size="small"
-            class="form-card">
-            <n-button @click="showTextBoundaryModal = true" size="small" type="primary">
-                {{ $t('cardEditor.panel.advancedTextLayout') }}
-            </n-button>
-        </n-card>
-
         <!-- 卡牌信息 -->
         <n-card :ref="setCardInfoSection" v-if="currentSideType" :title="$t('cardEditor.panel.cardInfo')" size="small"
             class="form-card">
-            <n-form :model="sideCardData" label-placement="top" size="small">
+            <template #header-extra>
+                <n-button text size="small" @click="cardInfoCollapsed = !cardInfoCollapsed">
+                    {{ cardInfoCollapsed ? t('cardEditor.panel.expand') : t('cardEditor.panel.collapse') }}
+                </n-button>
+            </template>
+            <n-form v-show="!cardInfoCollapsed" :model="sideCardData" label-placement="top" size="small">
                 <div class="form-row">
                     <!-- 插画作者 -->
                     <div class="form-field layout-third">
@@ -633,6 +634,11 @@ const visibleFields = computed(() => {
     if (!currentFormConfig.value) return [];
 
     return currentFormConfig.value.fields.filter(field => {
+        // 签名替换关系属于整张卡，导出时从正面读取。
+        if (field.key === 'signature_variant' || field.key === 'signature_base') {
+            if (props.side !== 'front') return false;
+            if (field.key === 'signature_base') return !!(sideCardData.signature_variant || sideCardData.signature_base);
+        }
         if (!field.showCondition) return true;
         return checkShowCondition(field.showCondition);
     });
@@ -742,6 +748,10 @@ const fieldGroupTabs = computed<FieldGroupTab[]>(() => {
     const tabs = groups
         .map(group => {
             const matchedFields = visibleFields.value.filter(field => group.fields.includes(field.key));
+            if (group.key === 'basic') {
+                // 自动生成的编号放在卡名等常用字段之后。
+                matchedFields.sort((a, b) => Number(a.key === 'build_code') - Number(b.key === 'build_code'));
+            }
             matchedFields.forEach(field => usedKeys.add(field.key));
             return { key: group.key, fields: matchedFields } as FieldGroupTab;
         })
@@ -813,6 +823,10 @@ const setFieldValue = (field: FormField, value: any) => {
         // 对于带索引的字段，传递完整的字段标识符
         updateSideData(`${field.key}[${field.index}]`, value);
     } else {
+        if (field.key === 'signature_variant' && !value && sideCardData.signature_base) {
+            sideCardData.signature_base = '';
+            updateSideData('signature_base', '');
+        }
         setDeepValue(sideCardData, field.key, value);
         // 通知父组件数据变化
         updateSideData(field.key, value);
@@ -1023,6 +1037,8 @@ const cardTypeSection = ref<HTMLElement | null>(null);
 const propertiesSection = ref<HTMLElement | null>(null);
 const illustrationSection = ref<HTMLElement | null>(null);
 const textLayoutSection = ref<HTMLElement | null>(null);
+// 「卡牌信息」默认收起：插画作者/序号/版权这些不常改
+const cardInfoCollapsed = ref(true);
 const cardInfoSection = ref<HTMLElement | null>(null);
 
 // 函数 refs：捕获组件的 $el (DOM 元素) 而不是组件实例
@@ -1049,27 +1065,46 @@ defineExpose({
     illustrationSection,
     textLayoutSection,
     cardInfoSection,
-    expandIllustrationLayout  // 暴露展开方法
+    hasTextTab: computed(() => fieldGroupTabs.value.some(tab => tab.key === 'text')),
+    hasIllustration: computed(() => !!sideCardData.picture_base64),
+    expandIllustrationLayout
 });
 </script>
 
 <style scoped>
 .card-side-editor {
+    container-type: inline-size;
     display: flex;
     flex-direction: column;
     gap: 16px;
 }
 
-.form-card {
-    background: rgba(255, 255, 255, 0.8);
-    backdrop-filter: blur(10px);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
-    transition: box-shadow 0.2s ease;
+.card-basics {
+    display: grid;
+    grid-template-columns: 1fr 1.3fr;
+    gap: 12px;
 }
 
-.form-card:hover {
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+@container (min-width: 440px) {
+    .card-basics:has(> :nth-child(3)) {
+        grid-template-columns: 1fr 1.3fr 1fr;
+    }
+}
+
+@container (max-width: 439px) {
+    .card-side-editor :deep(.n-tabs-tab-pad) {
+        width: 18px !important;
+    }
+    .card-basics:has(> :nth-child(3)) {
+        grid-template-columns: 1fr 1fr;
+    }
+    .card-basics > :nth-child(2) {
+        grid-column: 1 / -1;
+        grid-row: 2;
+    }
+    .card-basics > :first-child:nth-last-child(2) {
+        grid-column: 1 / -1;
+    }
 }
 
 .card-props-fade-enter-active,
@@ -1085,8 +1120,8 @@ defineExpose({
 
 .form-row {
     display: flex;
-    gap: 16px;
-    margin-bottom: 16px;
+    gap: var(--sp4);
+    margin-bottom: var(--sp3);
     align-items: flex-start;
     /* 移动端优化 */
     flex-wrap: wrap;
@@ -1135,9 +1170,6 @@ defineExpose({
         width: 100%; /* 确保移动端占满宽度 */
     }
 
-    .form-card {
-        margin-bottom: 16px; /* 移动端减少卡片间距 */
-    }
 
     /* 移动端表单字段优化 */
     .form-field {
@@ -1149,9 +1181,9 @@ defineExpose({
 .scenario-groups-section {
     margin-top: 16px;
     padding: 12px;
-    border: 1px dashed rgba(0, 0, 0, 0.08);
+    border: 1px dashed var(--line);
     border-radius: 8px;
-    background: rgba(255, 255, 255, 0.65);
+    background: var(--bg-3);
 }
 
 .scenario-groups-header {
@@ -1165,19 +1197,19 @@ defineExpose({
 
 .scenario-groups-title {
     font-weight: 600;
-    color: #333;
+    color: var(--fg);
 }
 
 .scenario-groups-hint {
-    color: #888;
+    color: var(--fg-3);
     font-size: 12px;
 }
 
 .scenario-group-card {
-    border: 1px solid rgba(0, 0, 0, 0.08);
+    border: 1px solid var(--line);
     border-radius: 8px;
     padding: 12px;
-    background: rgba(255, 255, 255, 0.75);
+    background: var(--bg-2);
     margin-bottom: 10px;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
 }
@@ -1199,7 +1231,7 @@ defineExpose({
 
 .scenario-groups-exhausted {
     margin-top: 6px;
-    color: #a0a0a0;
+    color: var(--fg-3);
     font-size: 12px;
     text-align: center;
 }

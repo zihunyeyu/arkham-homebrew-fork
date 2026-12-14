@@ -4,61 +4,46 @@
             <!-- 牌库选项列表 -->
             <div class="deck-options-list">
                 <!-- 牌组构建顺序说明 -->
-                <div class="deck-building-order-notice">
-                    <n-button
-                        text
-                        type="warning"
-                        @click="toggleOrderNotice"
-                        style="margin-bottom: 12px; padding: 8px 12px;"
-                    >
-                        <template #icon>
-                            <n-icon style="margin-right: 6px;">
-                                <span v-if="showOrderNotice">📖</span>
-                                <span v-else>📘</span>
-                            </n-icon>
-                        </template>
-                        {{ $t('deckOptionEditor.deckBuildingOrder.title') }}
-                        <n-icon style="margin-left: 6px; transition: transform 0.2s;" :style="{ transform: showOrderNotice ? 'rotate(180deg)' : 'rotate(0deg)' }">
-                            <span>▼</span>
-                        </n-icon>
-                    </n-button>
-
-                    <n-collapse-transition :show="showOrderNotice">
-                        <n-alert type="warning" style="margin-bottom: 16px;">
-                            <div class="notice-content">
-                                <p>{{ $t('deckOptionEditor.deckBuildingOrder.description') }}</p>
-
-                                <div class="example-section" style="margin-top: 12px;">
-                                    <n-text strong>{{ $t('deckOptionEditor.deckBuildingOrder.exampleTitle') }}:</n-text>
-                                    <p style="margin-top: 8px; margin-bottom: 4px;">{{ $t('deckOptionEditor.deckBuildingOrder.exampleDescription') }}</p>
-                                    <ol style="margin: 8px 0 8px 20px; padding: 0; font-size: 12px; line-height: 1.4;">
-                                        <li>{{ $t('deckOptionEditor.deckBuildingOrder.order1') }}</li>
-                                        <li>{{ $t('deckOptionEditor.deckBuildingOrder.order2') }}</li>
-                                        <li>{{ $t('deckOptionEditor.deckBuildingOrder.order3') }}</li>
-                                        <li>{{ $t('deckOptionEditor.deckBuildingOrder.order4') }}</li>
-                                        <li>{{ $t('deckOptionEditor.deckBuildingOrder.order5') }}</li>
-                                        <li>{{ $t('deckOptionEditor.deckBuildingOrder.order6') }}</li>
-                                        <li>{{ $t('deckOptionEditor.deckBuildingOrder.order7') }}</li>
-                                    </ol>
-                                    <n-text depth="3" style="font-size: 11px; font-style: italic;">
-                                        {{ $t('deckOptionEditor.deckBuildingOrder.note') }}
-                                    </n-text>
-                                </div>
-                            </div>
-                        </n-alert>
-                    </n-collapse-transition>
-                </div>
+                <details class="deck-building-order-notice">
+                    <summary>{{ $t('deckOptionEditor.deckBuildingOrder.title') }}</summary>
+                    <div class="notice-content">
+                        <p>{{ $t('deckOptionEditor.deckBuildingOrder.description') }}</p>
+                        <strong>{{ $t('deckOptionEditor.deckBuildingOrder.exampleTitle') }}</strong>
+                        <p>{{ $t('deckOptionEditor.deckBuildingOrder.exampleDescription') }}</p>
+                        <ol>
+                            <li v-for="n in 7" :key="n">{{ $t(`deckOptionEditor.deckBuildingOrder.order${n}`) }}</li>
+                        </ol>
+                        <p>{{ $t('deckOptionEditor.deckBuildingOrder.note') }}</p>
+                    </div>
+                </details>
 
                 <div class="section-header">
-                    <n-text depth="3" style="font-size: 12px;">{{ $t('deckOptionEditor.currentOptions') }}</n-text>
-                    <n-button size="tiny" type="primary" @click="addDeckOption">
-                        <template #icon>
-                            <n-icon><span style="font-size: 14px;">➕</span></n-icon>
-                        </template>
+                    <n-space align="center" size="small">
+                        <span>{{ $t('deckOptionEditor.currentOptions') }} ({{ deckOptions.length }})</span>
+                        <n-button size="small" @click="buildqlCardsInput?.click()">
+                            {{ $t('deckOptionEditor.buildqlImportCards') }}
+                        </n-button>
+                        <n-text v-if="buildqlCards.length" depth="3" style="font-size: 11px;">
+                            {{ $t('deckOptionEditor.buildqlCardsLoaded', { n: buildqlCards.length }) }}
+                        </n-text>
+                    </n-space>
+                    <input ref="buildqlCardsInput" type="file" accept=".json,application/json"
+                        style="display: none;" @change="onBuildqlCardsSelected" />
+
+                    <n-button size="small" type="primary" @click="addDeckOption">
                         {{ $t('deckOptionEditor.addOption') }}
                     </n-button>
                 </div>
-
+                <!-- BuildQL 校验结果：直接对着导入的 cards 试算 -->
+                <div v-if="buildqlSummary.length" class="buildql-summary" style="width: 100%; margin-top: 8px;">
+                    <div v-for="row in buildqlSummary" :key="row.id" style="font-size: 11px; display: flex; gap: 8px; align-items: baseline;">
+                        <span style="min-width: 84px;">{{ row.id }}</span>
+                        <code style="opacity: .75;">{{ row.query }}</code>
+                        <span :style="{ color: row.error ? 'var(--red, #f85149)' : 'var(--green, #3fb950)' }">
+                            {{ row.error ? row.error : row.count + ' 张' }}
+                        </span>
+                    </div>
+                </div>
                 <div v-if="deckOptions.length === 0" class="empty-options">
                     <n-empty :description="$t('deckOptionEditor.noOptions')" size="small" />
                 </div>
@@ -71,6 +56,13 @@
                                 <n-tag v-if="option.id && option.id !== option.name" size="tiny" type="info">{{ option.id }}</n-tag>
                             </div>
                             <div class="option-actions">
+                                <!-- 顺序可调：排除项（not）必须排在授予项前面，build 的「第一个匹配决定」规则 -->
+                                <n-button size="tiny" quaternary :disabled="index === 0" @click="moveOption(index, -1)" :title="$t('deckOptionEditor.moveUp')">
+                                    ↑
+                                </n-button>
+                                <n-button size="tiny" quaternary :disabled="index === deckOptions.length - 1" @click="moveOption(index, 1)" :title="$t('deckOptionEditor.moveDown')">
+                                    ↓
+                                </n-button>
                                 <n-button v-if="editingIndex === index" size="tiny" type="success" @click="saveOption(index)">
                                     {{ $t('deckOptionEditor.save') }}
                                 </n-button>
@@ -328,11 +320,17 @@
                                                 </n-form-item>
                                             </div>
 
-                                            <!-- 文本匹配 -->
+                                            <!-- 文本匹配（正则） -->
                                             <div v-show="basicConditionTags[`${option.id || 'new'}_faction_select_tags`]?.text" class="condition-config">
                                                 <n-form-item :label="$t('deckOptionEditor.textContains')">
                                                     <n-dynamic-tags v-model:value="option.text" :placeholder="$t('deckOptionEditor.addText')" />
                                                 </n-form-item>
+                                                <n-text depth="3" style="font-size: 11px; display: block; margin-top: -6px;">
+                                                    {{ $t('deckOptionEditor.regexHint') }}
+                                                </n-text>
+                                                <n-text v-if="invalidRegexIn(option)" type="error" style="font-size: 11px; display: block;">
+                                                    {{ $t('deckOptionEditor.invalidRegex') }}
+                                                </n-text>
                                             </div>
 
                                             <!-- 等级范围 -->
@@ -800,6 +798,12 @@
                                             <n-form-item :label="$t('deckOptionEditor.textContains')">
                                                 <n-dynamic-tags v-model:value="option.text" :placeholder="$t('deckOptionEditor.addText')" />
                                             </n-form-item>
+                                            <n-text depth="3" style="font-size: 11px; display: block; margin-top: -6px;">
+                                                {{ $t('deckOptionEditor.regexHint') }}
+                                            </n-text>
+                                            <n-text v-if="invalidRegexIn(option)" type="error" style="font-size: 11px; display: block;">
+                                                {{ $t('deckOptionEditor.invalidRegex') }}
+                                            </n-text>
                                         </div>
 
                                         <!-- 等级范围 -->
@@ -851,8 +855,8 @@
                                     <div class="condition-switches">
                                         <div class="switch-item">
                                             <n-switch v-model:value="option.not" size="small" :class="option.not ? 'switch-on' : 'switch-off'">
-                                                <template #checked>{{ $t('deckOptionEditor.negativeCondition') }}</template>
-                                                <template #unchecked>{{ $t('deckOptionEditor.negativeCondition') }}</template>
+                                                <template #checked>{{ $t('deckOptionEditor.matchExclude') }}</template>
+                                                <template #unchecked>{{ $t('deckOptionEditor.matchInclude') }}</template>
                                             </n-switch>
                                         </div>
                                         <div class="switch-item">
@@ -860,6 +864,99 @@
                                                 <template #checked>{{ $t('deckOptionEditor.atLeastCondition') }}</template>
                                                 <template #unchecked>{{ $t('deckOptionEditor.atLeastCondition') }}</template>
                                             </n-switch>
+                                        </div>
+                                    </div>
+
+                                    <!-- 永久卡谓词：不设 = 永久与否都允许；true = 只有永久卡；false = 只有非永久卡 -->
+                                    <div class="permanent-row" style="margin-top: 10px; display: flex; gap: 10px; align-items: center;">
+                                        <label class="atleast-label" style="min-width: 96px;">{{ $t('deckOptionEditor.permanentPredicate') }}</label>
+                                        <n-select
+                                            v-model:value="option.permanent"
+                                            size="small"
+                                            clearable
+                                            style="width: 160px;"
+                                            :options="permanentOptions"
+                                            :placeholder="$t('deckOptionEditor.permanentAny')"
+                                        />
+                                    </div>
+
+                                    <!-- 不满足时的提示文字（build 的 option.error） -->
+                                    <div class="error-row" style="margin-top: 8px; display: flex; gap: 10px; align-items: center;">
+                                        <label class="atleast-label" style="min-width: 96px;">{{ $t('deckOptionEditor.errorMessage') }}</label>
+                                        <n-input v-model:value="option.error" size="small" :placeholder="$t('deckOptionEditor.errorMessagePlaceholder')" />
+                                    </div>
+                                    <!-- ===== 其余 build DeckOption 字段 ===== -->
+                                    <n-divider style="margin: 12px 0;"><n-text depth="3" style="font-size: 12px;">{{ $t('deckOptionEditor.advancedFields') }}</n-text></n-divider>
+
+                                    <div class="extra-field" style="display: flex; gap: 10px; align-items: center; margin-bottom: 8px;">
+                                        <label class="atleast-label" style="min-width: 96px;">{{ $t('deckOptionEditor.textExact') }}</label>
+                                        <n-dynamic-tags v-model:value="option.text_exact" :placeholder="$t('deckOptionEditor.textExactPlaceholder')" style="flex: 1;" />
+                                    </div>
+
+                                    <div class="extra-field" style="display: flex; gap: 10px; align-items: center; margin-bottom: 8px;">
+                                        <label class="atleast-label" style="min-width: 96px;">{{ $t('deckOptionEditor.tagField') }}</label>
+                                        <n-dynamic-tags v-model:value="option.tag" :placeholder="$t('deckOptionEditor.tagPlaceholder')" style="flex: 1;" />
+                                    </div>
+
+                                    <div class="extra-field" style="display: flex; gap: 10px; align-items: center; margin-bottom: 8px;">
+                                        <label class="atleast-label" style="min-width: 96px;">{{ $t('deckOptionEditor.deckSizeSelect') }}</label>
+                                        <n-dynamic-tags v-model:value="option.deck_size_select" :placeholder="$t('deckOptionEditor.deckSizeSelectPlaceholder')" style="flex: 1;" />
+                                    </div>
+
+                                    <div class="extra-field" style="display: flex; gap: 10px; align-items: center; margin-bottom: 8px;">
+                                        <label class="atleast-label" style="min-width: 96px;">{{ $t('deckOptionEditor.baseLevel') }}</label>
+                                        <n-switch
+                                            :value="!!option.base_level"
+                                            size="small"
+                                            @update:value="(v: boolean) => option.base_level = v ? { min: 0, max: 0 } : undefined"
+                                        />
+                                        <template v-if="option.base_level">
+                                            <n-input-number v-model:value="option.base_level.min" size="small" :min="0" :max="5" style="width: 90px;" />
+                                            <span>~</span>
+                                            <n-input-number v-model:value="option.base_level.max" size="small" :min="0" :max="5" style="width: 90px;" />
+                                        </template>
+                                    </div>
+
+                                    <div class="extra-field" style="display: flex; gap: 10px; align-items: center; margin-bottom: 8px;">
+                                        <label class="atleast-label" style="min-width: 96px;">{{ $t('deckOptionEditor.exclusiveGroup') }}</label>
+                                        <n-input v-model:value="option.exclusive_group" size="small" :placeholder="$t('deckOptionEditor.exclusiveGroupPlaceholder')" />
+                                    </div>
+
+                                    <div class="extra-field" style="display: flex; gap: 10px; align-items: center; margin-bottom: 8px;">
+                                        <label class="atleast-label" style="min-width: 96px;">{{ $t('deckOptionEditor.virtualField') }}</label>
+                                        <n-switch v-model:value="option.virtual" size="small" />
+                                    </div>
+
+                                    <div class="extra-field" style="display: flex; gap: 10px; align-items: flex-start; margin-bottom: 8px;">
+                                        <label class="atleast-label" style="min-width: 96px; padding-top: 4px;">{{ $t('deckOptionEditor.buildqlQuery') }}</label>
+                                        <div style="flex: 1;">
+                                            <!-- 生成器：选字段/运算/值 → 追加到语句，语句本身仍可直接编辑 -->
+                                            <div class="buildql-builder" style="display: flex; gap: 6px; align-items: center; margin-bottom: 6px; flex-wrap: wrap;">
+                                                <n-select v-model:value="buildqlDraft.field" size="tiny" style="width: 130px;"
+                                                    :options="buildqlFieldOptions" />
+                                                <n-select v-model:value="buildqlDraft.op" size="tiny" style="width: 90px;"
+                                                    :options="buildqlOpOptions" />
+                                                <n-input v-model:value="buildqlDraft.value" size="tiny" style="flex: 1; min-width: 120px;"
+                                                    :placeholder="$t('deckOptionEditor.buildqlValuePlaceholder')" />
+                                                <n-checkbox v-model:checked="buildqlDraft.regex" size="small">
+                                                    {{ $t('deckOptionEditor.buildqlRegex') }}
+                                                </n-checkbox>
+                                                <n-button size="tiny" type="primary" secondary @click="appendBuildql(option)">
+                                                    {{ $t('deckOptionEditor.buildqlAdd') }}
+                                                </n-button>
+                                            </div>
+                                            <n-input v-model:value="option.buildql_query" type="textarea" size="small" :rows="2"
+                                                :placeholder="$t('deckOptionEditor.buildqlQueryPlaceholder')"
+                                                :status="buildqlError(option) ? 'error' : undefined" />
+                                            <n-text v-if="buildqlError(option)" type="error" style="font-size: 11px; display: block; margin-top: 4px;">
+                                                {{ buildqlError(option) }}
+                                            </n-text>
+                                            <n-text v-else-if="option.not" type="warning" style="font-size: 11px; display: block; margin-top: 4px;">
+                                                {{ $t('deckOptionEditor.buildqlNotHint') }}
+                                            </n-text>
+                                            <n-text v-else depth="3" style="font-size: 11px; display: block; margin-top: 4px;">
+                                                {{ $t('deckOptionEditor.buildqlCheatsheet') }}
+                                            </n-text>
                                         </div>
                                     </div>
 
@@ -909,38 +1006,25 @@
             </div>
 
             <!-- 最终JSON预览 -->
-            <div class="json-preview-section">
-                <div class="section-header">
-                    <n-text depth="3" style="font-size: 12px;">{{ $t('deckOptionEditor.finalPreview') }}</n-text>
-                    <n-space size="small">
-                        <n-button size="tiny" @click="copyJsonToClipboard">
-                            <template #icon>
-                                <n-icon><span style="font-size: 12px;">📋</span></n-icon>
-                            </template>
-                            {{ $t('deckOptionEditor.copyJson') }}
-                        </n-button>
-                        <n-button size="tiny" @click="refreshJsonPreview">
-                            <template #icon>
-                                <n-icon><span style="font-size: 12px;">🔄</span></n-icon>
-                            </template>
-                            {{ $t('deckOptionEditor.refresh') }}
-                        </n-button>
-                    </n-space>
-                </div>
-
+            <details class="json-preview-section">
+                <summary>{{ $t('deckOptionEditor.finalPreview') }}</summary>
+                <n-space size="small" style="margin-top: 12px">
+                    <n-button size="small" @click="copyJsonToClipboard">{{ $t('deckOptionEditor.copyJson') }}</n-button>
+                    <n-button size="small" @click="refreshJsonPreview">{{ $t('deckOptionEditor.refresh') }}</n-button>
+                </n-space>
                 <div class="json-preview-container">
                     <n-scrollbar style="max-height: 300px;">
                         <n-code :code="finalJsonPreview" language="json" word-wrap class="preview-code" />
                     </n-scrollbar>
                 </div>
-            </div>
-
+            </details>
           </n-space>
     </n-card>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, h } from 'vue';
+import { countMatches, type BuildqlCard } from '@/utils/buildql-eval';
 import { useMessage } from 'naive-ui';
 import { useI18n } from 'vue-i18n';
 
@@ -1010,6 +1094,11 @@ const shouldShowEditor = computed(() => {
 
 // 牌库选项数据
 const deckOptions = ref<DeckOption[]>([]);
+// 永久卡谓词（arkham.build 的 option.permanent）：undefined = 不限
+const permanentOptions = [
+    { label: '仅永久卡', value: true },
+    { label: '仅非永久卡', value: false },
+];
 const editingIndex = ref<number>(-1);
 const atLeastEnabled = ref(false);
 const atleastType = ref<'factions' | 'types'>('factions');
@@ -1019,8 +1108,6 @@ const isSavingFromEditor = ref(false); // 添加标志防止保存时触发重�
 // 折叠面板状态
 const expandedSections = ref<string[]>([]);
 
-// 牌组构建顺序提示显示状态
-const showOrderNotice = ref(false);
 
 // 基础条件标签状态
 const basicConditionTags = ref<Record<string, boolean>>({});
@@ -1194,6 +1281,133 @@ const formatUsesDisplay = (uses: string[]) => {
 };
 
 // 检查基础条件是否有值
+// 正则写法校验：写错的条件导出后会被 build 忽略，提前提示
+// 「导入 cards 校验」：把每条 buildql_query 对着卡池跑一遍，提前发现匹配不到或写错的查询
+const buildqlCardsInput = ref<HTMLInputElement | null>(null);
+const buildqlCards = ref<BuildqlCard[]>([]);
+const buildqlResults = ref<Record<string, { count: number; error?: string }>>({});
+
+const buildqlSummary = computed(() => {
+  if (!buildqlCards.value.length) return [];
+  return (deckOptions.value || [])
+    .filter((o: any) => String(o?.buildql_query || '').trim())
+    .map((o: any) => {
+      const query = String(o.buildql_query).trim();
+      const res = buildqlResults.value[`${o.id || ''}|${query}`] || countMatches(query, buildqlCards.value as any);
+      return { id: o.id || '', query, count: res.count, error: res.error };
+    });
+});
+
+const onBuildqlCardsSelected = async (e: Event) => {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  try {
+    const parsed = JSON.parse(await file.text());
+    const list = parsed?.data?.cards || parsed?.data?.all_card || parsed?.cards || (Array.isArray(parsed) ? parsed : []);
+    buildqlCards.value = Array.isArray(list) ? list : [];
+    const next: Record<string, { count: number; error?: string }> = {};
+    for (const option of deckOptions.value || []) {
+      const q = String((option as any)?.buildql_query || '').trim();
+      if (!q) continue;
+      next[`${(option as any)?.id || ''}|${q}`] = countMatches(q, buildqlCards.value as any);
+    }
+    buildqlResults.value = next;
+  } catch (err) {
+    message.error((err as Error).message || '导入失败');
+  } finally {
+    input.value = '';
+  }
+};
+
+// BuildQL 生成器：字段/运算符/值拼成一条表达式，追加到现有语句
+const buildqlDraft = ref({ field: 'text', op: '=', value: '', regex: true });
+
+const buildqlFieldOptions = [
+  { label: 'text', value: 'text' },
+  { label: 'trait', value: 'trait' },
+  { label: 'type', value: 'type' },
+  { label: 'faction', value: 'faction' },
+  { label: 'name', value: 'name' },
+  { label: 'slot', value: 'slot' },
+  { label: 'level', value: 'level' },
+  { label: 'xp', value: 'xp' },
+  { label: 'permanent', value: 'permanent' },
+  { label: 'myriad', value: 'myriad' },
+];
+
+const buildqlOpOptions = [
+  { label: '=', value: '=' },
+  { label: '!=', value: '!=' },
+  { label: '==', value: '==' },
+  { label: '!==', value: '!==' },
+  { label: '?', value: '?' },
+  { label: '!?', value: '!?' },
+  { label: '<=', value: '<=' },
+  { label: '>=', value: '>=' },
+  { label: '<', value: '<' },
+  { label: '>', value: '>' },
+];
+
+const appendBuildql = (option: any) => {
+  const { field, op, value, regex } = buildqlDraft.value;
+  const raw = String(value || '').trim();
+  if (!field || !op || !raw) return;
+
+  let rhs = raw;
+  if (regex) {
+    // 已自带斜杠就不重复包
+    rhs = /^\/.*\/$/.test(raw) ? raw : `/${raw}/`;
+  } else if (!/^-?\d+$/.test(raw) && raw !== 'true' && raw !== 'false' && raw !== 'null') {
+    rhs = `"${raw}"`;
+  }
+
+  const expr = `${field} ${op} ${rhs}`;
+  const current = String(option.buildql_query || '').trim();
+  option.buildql_query = current ? `${current} & ${expr}` : expr;
+  buildqlDraft.value.value = '';
+};
+
+// BuildQL 轻量校验：只查括号配对、正则闭合、运算符两端，避免导出后整条条件被忽略
+const buildqlError = (option: any): string => {
+  const q = String(option?.buildql_query || '').trim();
+  if (!q) return '';
+
+  let depth = 0;
+  let inRegex = false;
+  let prev = '';
+  for (let i = 0; i < q.length; i += 1) {
+    const ch = q[i];
+    if (ch === '/' && prev !== '\\') { inRegex = !inRegex; prev = ch; continue; }
+    if (inRegex) { prev = ch; continue; }
+    if (ch === '(') depth += 1;
+    if (ch === ')') depth -= 1;
+    if (depth < 0) return 'BuildQL 括号不配对';
+    if (ch === '&' || ch === '|') {
+      const left = q.slice(0, i).trim();
+      const right = q.slice(i + 1).trim();
+      if (!left || !right) return 'BuildQL 的 & / | 两侧都必须有表达式';
+    }
+    prev = ch;
+  }
+  if (inRegex) return 'BuildQL 正则缺少收尾的 /';
+  if (depth !== 0) return 'BuildQL 括号不配对';
+  return '';
+};
+
+const invalidRegexIn = (option: any): boolean => {
+  const list = Array.isArray(option?.text) ? option.text : [];
+  return list.some((v: string) => {
+    if (!v) return false;
+    const variants = [v];
+    const normalized = v.replace(/…|\.\.\./g, '.*');
+    if (normalized !== v) variants.push(normalized);
+    return variants.every((x) => {
+      try { new RegExp(x); return false; } catch { return true; }
+    });
+  });
+};
+
 const hasBasicConditionValue = (option: DeckOption, conditionType: string): boolean => {
     switch (conditionType) {
         case 'type':
@@ -1467,6 +1681,21 @@ const cancelEdit = (index: number) => {
 };
 
 // 删除选项
+// 上下移动选项：build 按顺序读取选项，排除项（not）必须排在授予项之前才会生效
+const moveOption = (index: number, delta: number) => {
+    const target = index + delta;
+    if (index < 0 || index >= deckOptions.value.length) return;
+    if (target < 0 || target >= deckOptions.value.length) return;
+    const list = [...deckOptions.value];
+    const [item] = list.splice(index, 1);
+    list.splice(target, 0, item);
+    deckOptions.value = list;
+    // 正在编辑的选项跟着移动
+    if (editingIndex.value === index) editingIndex.value = target;
+    else if (editingIndex.value === target) editingIndex.value = index;
+    // watch(deckOptions) 会自动防抖保存并 emit，这里不用手动触发
+};
+
 const removeOption = (index: number) => {
     // 如果删除的是正在编辑的选项，先清除编辑状态
     if (editingIndex.value === index) {
@@ -1553,6 +1782,16 @@ const autoSaveOptions = () => {
 
         // 其他条件
         if (option.not) cleaned.not = option.not;
+        if (option.permanent === true || option.permanent === false) cleaned.permanent = option.permanent;
+        if (option.error) cleaned.error = option.error;
+        // build DeckOption 的其余字段
+        if (option.text_exact && option.text_exact.length) cleaned.text_exact = [...option.text_exact];
+        if (option.tag && option.tag.length) cleaned.tag = [...option.tag];
+        if (option.deck_size_select && option.deck_size_select.length) cleaned.deck_size_select = [...option.deck_size_select];
+        if (option.base_level && Number.isFinite(option.base_level.min) && Number.isFinite(option.base_level.max)) cleaned.base_level = { ...option.base_level };
+        if (option.exclusive_group) cleaned.exclusive_group = option.exclusive_group;
+        if (option.virtual) cleaned.virtual = true;
+        if (option.buildql_query) cleaned.buildql_query = option.buildql_query;
         if (atLeastEnabled.value && option.atleast && option.atleast.min) {
             cleaned.atleast = { ...option.atleast };
         }
@@ -1630,6 +1869,16 @@ const generateJsonPreview = () => {
 
         // 其他条件
         if (option.not) cleaned.not = option.not;
+        if (option.permanent === true || option.permanent === false) cleaned.permanent = option.permanent;
+        if (option.error) cleaned.error = option.error;
+        // build DeckOption 的其余字段
+        if (option.text_exact && option.text_exact.length) cleaned.text_exact = [...option.text_exact];
+        if (option.tag && option.tag.length) cleaned.tag = [...option.tag];
+        if (option.deck_size_select && option.deck_size_select.length) cleaned.deck_size_select = [...option.deck_size_select];
+        if (option.base_level && Number.isFinite(option.base_level.min) && Number.isFinite(option.base_level.max)) cleaned.base_level = { ...option.base_level };
+        if (option.exclusive_group) cleaned.exclusive_group = option.exclusive_group;
+        if (option.virtual) cleaned.virtual = true;
+        if (option.buildql_query) cleaned.buildql_query = option.buildql_query;
         if (atLeastEnabled.value && option.atleast && option.atleast.min) {
             cleaned.atleast = { ...option.atleast };
         }
@@ -1661,10 +1910,6 @@ const formatTypeDisplay = (types: string[]) => {
     }).join(', ');
 };
 
-// 切换牌组构建顺序提示显示状态
-const toggleOrderNotice = () => {
-    showOrderNotice.value = !showOrderNotice.value;
-};
 
 // 复制JSON到剪贴板
 const copyJsonToClipboard = async () => {
@@ -1706,7 +1951,16 @@ const loadFromCardData = () => {
                 not: option.not || false,
                 atleast: option.atleast || null,
                 selectionType: 'none',
-                option_select: []
+                option_select: [],
+                // 以下字段以前没被读进来，导致「载入 → 保存」会把它们丢掉
+                buildql_query: option.buildql_query || '',
+                text_exact: option.text_exact || [],
+                permanent: option.permanent ?? null,
+                exclusive_group: option.exclusive_group || '',
+                virtual: option.virtual || false,
+                base_level: option.base_level || null,
+                error: option.error || '',
+                tag: option.tag || [],
             };
 
             // 检测选择机制类型并设置正确的名称
@@ -1904,89 +2158,41 @@ if (shouldShowEditor.value) {
 </script>
 
 <style scoped>
-.deck-option-card {
-    background: linear-gradient(135deg, rgba(102, 126, 234, 0.05) 0%, rgba(118, 75, 162, 0.05) 100%);
-    border: 2px solid rgba(102, 126, 234, 0.2);
-    border-radius: 12px;
-}
-
-.deck-options-list {
-    width: 100%;
-}
-
-.section-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 20px;
-    padding-bottom: 12px;
-    border-bottom: 2px solid rgba(102, 126, 234, 0.1);
-}
-
-.empty-options {
-    padding: 40px 20px;
-    text-align: center;
-    background: rgba(248, 250, 252, 0.5);
-    border-radius: 8px;
-    border: 1px dashed rgba(102, 126, 234, 0.3);
-}
-
-.options-container {
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-}
-
-.deck-option-item {
-    border: 2px solid rgba(226, 232, 240, 0.8);
-    border-radius: 12px;
-    padding: 20px;
-    background: rgba(255, 255, 255, 0.95);
-    transition: all 0.3s ease;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
-}
-
-.deck-option-item:hover {
-    border-color: rgba(102, 126, 234, 0.4);
-    box-shadow: 0 4px 16px rgba(102, 126, 234, 0.15);
-    transform: translateY(-2px);
-}
-
-.option-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 16px;
-    padding-bottom: 12px;
-    border-bottom: 2px solid rgba(226, 232, 240, 0.6);
-}
-
-.option-title {
+.deck-options-list { min-width: 0; overflow-wrap: anywhere; }
+.section-header, .option-header, .option-title, .option-actions {
     display: flex;
     align-items: center;
-    gap: 12px;
-}
-
-.option-actions {
-    display: flex;
+    flex-wrap: wrap;
     gap: 8px;
 }
-
-.option-preview {
-    padding: 12px 0;
+.section-header, .option-header { justify-content: space-between; }
+.section-header { padding: 12px 0; color: var(--fg-2); font-size: var(--fs-sm); }
+.option-actions { gap: 4px; }
+.empty-options { padding: 16px; background: var(--bg-3); border-radius: var(--r); }
+.deck-option-item { padding: 12px 0; border-top: 1px solid var(--line); }
+.option-preview { padding-top: 8px; }
+.option-editor { margin-top: 16px; }
+.buildql-summary code { min-width: 0; white-space: pre-wrap; }
+summary { color: var(--blue); cursor: pointer; font-size: var(--fs-sm); }
+summary:hover { text-decoration: underline; }
+.notice-content {
+    margin-top: 12px;
+    padding: 8px 14px;
+    background: var(--bg-3);
+    border-radius: var(--r);
+    color: var(--fg-2);
+    font-size: var(--fs-sm);
 }
-
-.option-editor {
-    margin-top: 20px;
-}
+.notice-content ol { padding-left: 18px; }
+.notice-content p { margin: 6px 0; }
 
 /* 选择机制配置样式 */
 .selection-config {
     margin: 16px 0;
     padding: 20px;
-    background: rgba(248, 250, 252, 0.8);
+    background: var(--bg-3);
     border-radius: 8px;
-    border: 1px solid rgba(102, 126, 234, 0.2);
+    border: 1px solid var(--blue-line);
 }
 
 .config-section {
@@ -1999,9 +2205,9 @@ if (shouldShowEditor.value) {
 
 /* 高级属性选择列表样式 */
 .option-select-list {
-    border: 1px solid rgba(226, 232, 240, 0.8);
+    border: 1px solid var(--line);
     border-radius: 8px;
-    background: rgba(255, 255, 255, 0.9);
+    background: var(--bg-2);
     overflow: hidden;
     width: 100%;
 }
@@ -2011,8 +2217,8 @@ if (shouldShowEditor.value) {
     justify-content: space-between;
     align-items: center;
     padding: 12px 16px;
-    background: rgba(102, 126, 234, 0.05);
-    border-bottom: 1px solid rgba(226, 232, 240, 0.8);
+    background: var(--blue-bg);
+    border-bottom: 1px solid var(--line);
 }
 
 .empty-list {
@@ -2031,9 +2237,9 @@ if (shouldShowEditor.value) {
 }
 
 .option-item {
-    border: 1px solid rgba(226, 232, 240, 0.6);
+    border: 1px solid var(--line);
     border-radius: 6px;
-    background: rgba(255, 255, 255, 0.95);
+    background: var(--bg-2);
 }
 
 .item-card {
@@ -2043,7 +2249,7 @@ if (shouldShowEditor.value) {
 
 .item-card :deep(.n-card__header) {
     padding: 12px 16px 8px;
-    border-bottom: 1px solid rgba(226, 232, 240, 0.4);
+    border-bottom: 1px solid var(--line);
 }
 
 .item-header {
@@ -2104,9 +2310,9 @@ if (shouldShowEditor.value) {
 .expanded-conditions {
     margin-top: 16px;
     padding: 16px;
-    background: rgba(248, 250, 252, 0.5);
+    background: var(--bg-3);
     border-radius: 8px;
-    border: 1px solid rgba(226, 232, 240, 0.6);
+    border: 1px solid var(--line);
 }
 
 .condition-config {
@@ -2142,9 +2348,9 @@ if (shouldShowEditor.value) {
 .expanded-advanced-options {
     margin-top: 16px;
     padding: 16px;
-    background: rgba(248, 250, 252, 0.5);
+    background: var(--bg-3);
     border-radius: 8px;
-    border: 1px solid rgba(226, 232, 240, 0.6);
+    border: 1px solid var(--line);
 }
 
 .advanced-option-config {
@@ -2161,16 +2367,16 @@ if (shouldShowEditor.value) {
 
 .section-divider :deep(.n-divider__title) {
     font-weight: 600;
-    color: #667eea;
+    color: var(--blue);
 }
 
 /* 其他条件样式 */
 .other-conditions {
     margin: 20px 0;
     padding: 12px;
-    background: rgba(248, 250, 252, 0.6);
+    background: var(--bg-3);
     border-radius: 6px;
-    border: 1px solid rgba(226, 232, 240, 0.6);
+    border: 1px solid var(--line);
     width: 100%;
     box-sizing: border-box;
 }
@@ -2182,7 +2388,7 @@ if (shouldShowEditor.value) {
     gap: 8px;
     margin-bottom: 12px;
     padding: 8px 0;
-    border-bottom: 1px solid rgba(226, 232, 240, 0.4);
+    border-bottom: 1px solid var(--line);
     width: 100%;
 }
 
@@ -2207,9 +2413,9 @@ if (shouldShowEditor.value) {
 .atleast-config {
     margin-top: 12px;
     padding: 8px;
-    background: rgba(255, 255, 255, 0.8);
+    background: var(--bg-3);
     border-radius: 4px;
-    border: 1px solid rgba(102, 126, 234, 0.2);
+    border: 1px solid var(--blue-line);
     width: 100%;
     box-sizing: border-box;
 }
@@ -2229,7 +2435,7 @@ if (shouldShowEditor.value) {
 
 .atleast-label {
     font-size: 11px;
-    color: #64748b;
+    color: var(--fg-3);
     font-weight: 500;
     margin: 0;
     flex-shrink: 0;
@@ -2264,58 +2470,25 @@ if (shouldShowEditor.value) {
 
 /* 开关样式 - 使用动态class控制 */
 .option-editor :deep(.switch-off .n-switch__rail) {
-    background-color: #cbd5e0 !important;
+    background-color: var(--fg-3) !important;
     border: 1px solid #a0aec0;
 }
 
 .option-editor :deep(.switch-on .n-switch__rail) {
-    background-color: #3182ce !important;
+    background-color: var(--blue) !important;
     border: 1px solid #2c5282;
 }
 
-/* 响应式设计 */
-@media (max-width: 768px) {
-    .option-header {
-        flex-direction: column;
-        gap: 12px;
-        align-items: flex-start;
-    }
-
-    .section-header {
-        flex-direction: column;
-        gap: 12px;
-        align-items: flex-start;
-    }
-
-    .item-header {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 8px;
-    }
-
-    .options-container {
-        gap: 16px;
-    }
-
-    .deck-option-item {
-        padding: 16px;
-    }
+@container (max-width: 470px) {
+    .item-header { flex-direction: column; align-items: flex-start; gap: 8px; }
 }
-
-/* JSON预览区域 */
-.json-preview-section {
-    border: 2px solid rgba(226, 232, 240, 0.8);
-    border-radius: 12px;
-    background: rgba(248, 250, 252, 0.8);
-    overflow: hidden;
-    margin-top: 24px;
-}
+.json-preview-section { padding-top: 12px; border-top: 1px solid var(--line); }
 
 .json-preview-container {
     position: relative;
-    border: 1px solid rgba(203, 213, 224, 0.5);
+    border: 1px solid var(--line);
     border-radius: 8px;
-    background: #f8f9fa;
+    background: var(--bg-3);
     margin-top: 12px;
 }
 
@@ -2330,71 +2503,10 @@ if (shouldShowEditor.value) {
     line-height: 1.5;
     white-space: pre-wrap;
     word-wrap: break-word;
-    color: #2d3748;
+    color: var(--fg);
 }
 
-/* 牌组构建顺序提示样式 */
-.deck-building-order-notice {
-    margin-bottom: 16px;
-}
 
-.deck-building-order-notice :deep(.n-button) {
-    font-weight: 500;
-    border-radius: 6px;
-    transition: all 0.2s ease;
-}
-
-.deck-building-order-notice :deep(.n-button:hover) {
-    background: rgba(245, 158, 11, 0.1);
-}
-
-.deck-building-order-notice :deep(.n-alert) {
-    border-radius: 8px;
-    border-left: 4px solid #f59e0b;
-    background: linear-gradient(135deg, rgba(245, 158, 11, 0.05) 0%, rgba(217, 119, 6, 0.05) 100%);
-    margin-top: 0;
-}
-
-.deck-building-order-notice :deep(.n-alert__header) {
-    font-weight: 600;
-    font-size: 13px;
-}
-
-.notice-content p {
-    margin: 8px 0;
-    line-height: 1.4;
-}
-
-.example-section {
-    background: rgba(255, 255, 255, 0.6);
-    padding: 12px;
-    border-radius: 6px;
-    border: 1px solid rgba(245, 158, 11, 0.2);
-}
-
-.example-section ol {
-    color: #4b5563;
-}
-
-.example-section li {
-    margin-bottom: 2px;
-}
-
-/* 动画效果 */
-.deck-option-item {
-    animation: fadeInUp 0.4s ease-out;
-}
-
-@keyframes fadeInUp {
-    from {
-        opacity: 0;
-        transform: translateY(20px);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
-}
 
 /* 滚动条样式 */
 .option-items::-webkit-scrollbar {
@@ -2402,17 +2514,17 @@ if (shouldShowEditor.value) {
 }
 
 .option-items::-webkit-scrollbar-track {
-    background: rgba(226, 232, 240, 0.3);
+    background: var(--line);
     border-radius: 3px;
 }
 
 .option-items::-webkit-scrollbar-thumb {
-    background: rgba(102, 126, 234, 0.4);
+    background: var(--blue);
     border-radius: 3px;
 }
 
 .option-items::-webkit-scrollbar-thumb:hover {
-    background: rgba(102, 126, 234, 0.6);
+    background: var(--blue);
 }
 
 .preview-code::-webkit-scrollbar {
@@ -2420,17 +2532,17 @@ if (shouldShowEditor.value) {
 }
 
 .preview-code::-webkit-scrollbar-track {
-    background: rgba(226, 232, 240, 0.3);
+    background: var(--line);
     border-radius: 4px;
 }
 
 .preview-code::-webkit-scrollbar-thumb {
-    background: rgba(102, 126, 234, 0.4);
+    background: var(--blue);
     border-radius: 4px;
 }
 
 .preview-code::-webkit-scrollbar-thumb:hover {
-    background: rgba(102, 126, 234, 0.6);
+    background: var(--blue);
 }
 
 /* 响应式设计优化 */

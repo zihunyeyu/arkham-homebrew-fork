@@ -487,8 +487,8 @@ onUnmounted(() => { stopDrag(); stopResize(); });
 
 <style scoped>
 .illustration-editor-card {
-    background: linear-gradient(135deg, rgba(102, 126, 234, 0.05), rgba(118, 75, 162, 0.05));
-    border: 1px solid rgba(102, 126, 234, 0.2);
+    background: linear-gradient(135deg, var(--blue-bg), var(--blue-bg));
+    border: 1px solid var(--blue-line);
 }
 
 .custom-layout-container {
@@ -500,11 +500,11 @@ onUnmounted(() => { stopDrag(); stopResize(); });
 
 .visual-editor-container {
     position: relative;
-    background-color: #f0f2f5;
+    background-color: var(--fg-3);
     border-radius: 8px;
     height: 300px;
     overflow: hidden;
-    border: 1px solid #e0e0e0;
+    border: 1px solid var(--line);
 }
 
 .visual-editor {
@@ -566,8 +566,8 @@ onUnmounted(() => { stopDrag(); stopResize(); });
 /* 固定12px大小的裁剪手柄样式 */
 .handle {
     position: absolute;
-    background-color: #ffffff;
-    border: 2px solid #2080f0;
+    background-color: var(--bg-2);
+    border: 2px solid var(--blue);
     border-radius: 4px;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
     z-index: 4;
@@ -576,8 +576,8 @@ onUnmounted(() => { stopDrag(); stopResize(); });
 }
 
 .handle:hover {
-    background-color: #2080f0;
-    border-color: #ffffff;
+    background-color: var(--blue);
+    border-color: var(--bg-2);
     box-shadow: 0 4px 12px rgba(32, 128, 240, 0.5);
 }
 
@@ -681,7 +681,7 @@ onUnmounted(() => { stopDrag(); stopResize(); });
 
 .input-label {
     font-size: 13px;
-    color: #555;
+    color: var(--fg-3);
     flex-shrink: 0;
     width: 30px;
     text-align: right;
@@ -739,7 +739,7 @@ onUnmounted(() => { stopDrag(); stopResize(); });
 
 .input-label-compact {
     font-size: 13px;
-    color: #555;
+    color: var(--fg-3);
     font-weight: 500;
     min-width: 40px;
 }

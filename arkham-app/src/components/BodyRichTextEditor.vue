@@ -234,15 +234,16 @@
           </n-button>
         </template>
         <div class="icon-grid">
-          <div
+          <button type="button"
             v-for="icon in iconList"
             :key="icon.key"
             class="icon-grid-item"
-            @click="handleIconSelect(icon.emoji)"
+            :title="icon.label"
+            @click="handleIconSelect(icon.token)"
           >
-            <span class="icon-emoji">{{ icon.emoji }}</span>
+            <span class="card-symbol" aria-hidden="true">{{ icon.token }}</span>
             <span class="icon-label">{{ icon.label }}</span>
-          </div>
+          </button>
         </div>
       </n-popover>
 
@@ -325,16 +326,18 @@
       <n-form label-placement="left" label-width="120px">
         <n-form-item :label="t('bodyRichTextEditor.iblockModal.icon')">
           <div class="icon-grid icon-grid--selectable">
-            <div
-              v-for="icon in iblockIconGrid"
+            <button type="button"
+              v-for="icon in iconList"
               :key="icon.key"
               class="icon-grid-item"
+              :title="icon.label"
+              :aria-pressed="icon.value === iblockConfig.icon"
               :class="{ active: icon.value === iblockConfig.icon }"
               @click="iblockConfig.icon = icon.value"
             >
-              <span class="icon-emoji">{{ icon.emoji }}</span>
+              <span class="card-symbol" aria-hidden="true">{{ icon.token }}</span>
               <span class="icon-label">{{ icon.label }}</span>
-            </div>
+            </button>
           </div>
         </n-form-item>
         <n-form-item :label="t('bodyRichTextEditor.iblockModal.gap')">
@@ -453,6 +456,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import { useI18n } from 'vue-i18n';
+import textIcons from '../config/textIcons.json';
 import {
   TextOutline,
   PricetagOutline,
@@ -528,67 +532,6 @@ const createDefaultColumnConfig = (colCount = DEFAULT_COLUMN_COUNT): ColumnConfi
   colCount,
   columns: Array.from({ length: colCount }, () => createDefaultColumnItem())
 });
-
-interface IblockOption {
-  labelKey: string;
-  value: string;
-}
-
-const IBLOCK_ICON_OPTIONS_ZH: IblockOption[] = [
-  { labelKey: 'guardian', value: '守护者' },
-  { labelKey: 'seeker', value: '探求者' },
-  { labelKey: 'rogue', value: '流浪者' },
-  { labelKey: 'mystic', value: '潜修者' },
-  { labelKey: 'survivor', value: '生存者' },
-  { labelKey: 'investigator', value: '调查员' },
-  { labelKey: 'reaction', value: '反应' },
-  { labelKey: 'action', value: '启动' },
-  { labelKey: 'free', value: '免费' },
-  { labelKey: 'skull', value: '骷髅' },
-  { labelKey: 'cultist', value: '异教徒' },
-  { labelKey: 'tablet', value: '石板' },
-  { labelKey: 'elderThing', value: '古神' },
-  { labelKey: 'tentacle', value: '触手' },
-  { labelKey: 'elderSign', value: '旧印' },
-  { labelKey: 'brain', value: '脑' },
-  { labelKey: 'book', value: '书' },
-  { labelKey: 'fist', value: '拳' },
-  { labelKey: 'foot', value: '脚' },
-  { labelKey: 'wild', value: '?' },
-  { labelKey: 'unique', value: '独特' },
-  { labelKey: 'dot', value: 'bul' },
-  { labelKey: 'bless', value: '祝福' },
-  { labelKey: 'curse', value: '诅咒' },
-  { labelKey: 'frost', value: '雪花' }
-];
-
-const IBLOCK_ICON_OPTIONS_EN: IblockOption[] = [
-  { labelKey: 'guardian', value: 'gua' },
-  { labelKey: 'seeker', value: 'see' },
-  { labelKey: 'rogue', value: 'rog' },
-  { labelKey: 'mystic', value: 'mys' },
-  { labelKey: 'survivor', value: 'sur' },
-  { labelKey: 'investigator', value: 'per' },
-  { labelKey: 'reaction', value: 'rea' },
-  { labelKey: 'action', value: 'act' },
-  { labelKey: 'free', value: 'fre' },
-  { labelKey: 'skull', value: 'sku' },
-  { labelKey: 'cultist', value: 'cul' },
-  { labelKey: 'tablet', value: 'tab' },
-  { labelKey: 'elderThing', value: 'mon' },
-  { labelKey: 'tentacle', value: 'ten' },
-  { labelKey: 'elderSign', value: 'eld' },
-  { labelKey: 'brain', value: 'wil' },
-  { labelKey: 'book', value: 'int' },
-  { labelKey: 'fist', value: 'com' },
-  { labelKey: 'foot', value: 'agi' },
-  { labelKey: 'wild', value: 'wild' },
-  { labelKey: 'unique', value: 'uni' },
-  { labelKey: 'dot', value: 'bul' },
-  { labelKey: 'bless', value: 'ble' },
-  { labelKey: 'curse', value: 'cur' },
-  { labelKey: 'frost', value: 'frost' }
-];
 
 // State
 const showFlavorModal = ref(false);
@@ -755,7 +698,7 @@ const keywordList = computed(() => {
 });
 
 const resolveIblockIcon = () => {
-  const options = iblockIconOptions.value;
+  const options = iconList.value;
   if (options.length === 0) return '';
 
   const matchedCurrent = options.find((option) => option.value === iblockConfig.value.icon);
@@ -765,33 +708,16 @@ const resolveIblockIcon = () => {
   return (matchedDefault || options[0]).value;
 };
 
-const iblockIconOptions = computed(() => {
-  const source = isEnglishCard.value ? IBLOCK_ICON_OPTIONS_EN : IBLOCK_ICON_OPTIONS_ZH;
-  return source.map((item) => ({
-    label: t(`bodyRichTextEditor.iconLabels.${item.labelKey}`),
-    value: item.value
-  }));
-});
-
-const iblockIconGrid = computed(() => {
-  const source = isEnglishCard.value ? IBLOCK_ICON_OPTIONS_EN : IBLOCK_ICON_OPTIONS_ZH;
-  const valueMap = source.reduce<Record<string, string>>((acc, cur) => {
-    acc[cur.labelKey] = cur.value;
-    return acc;
-  }, {});
-
-  return iconList.value
-    .filter((item) => valueMap[item.key])
-    .map((item) => ({
-      key: item.key,
-      label: item.label,
-      value: valueMap[item.key],
-      emoji: item.emoji
-    }));
-});
+// 保存原有字符，图标菜单与正文通过同一套字体展示卡面字形。
+const iconList = computed(() => textIcons.map(icon => ({
+  key: icon.key,
+  token: icon.token,
+  label: t(`bodyRichTextEditor.iconLabels.${icon.key}`),
+  value: isEnglishCard.value ? icon.en : icon.zh
+})));
 
 watch(
-  iblockIconOptions,
+  iconList,
   (options) => {
     if (options.length === 0) {
       iblockConfig.value.icon = DEFAULT_IBLOCK_CONFIG.icon;
@@ -889,7 +815,7 @@ const getMeasureContext = (): CanvasRenderingContext2D | null => {
     measureContext = measureCanvas.getContext('2d');
     if (measureContext) {
       // Match the textarea font
-      measureContext.font = '14px "Fira Code", "Consolas", "Monaco", monospace';
+      measureContext.font = '14px "ArkhamTextIcons", "Fira Code", "Consolas", "Monaco", monospace';
     }
   }
   return measureContext;
@@ -1004,37 +930,6 @@ onUnmounted(() => {
   }
   measureCanvas = null;
   measureContext = null;
-});
-
-// Icon list with emoji for grid display
-const iconList = computed(() => {
-  return [
-    { key: 'unique', emoji: '🏅', label: t('bodyRichTextEditor.iconLabels.unique') },
-    { key: 'reaction', emoji: '⭕', label: t('bodyRichTextEditor.iconLabels.reaction') },
-    { key: 'action', emoji: '➡️', label: t('bodyRichTextEditor.iconLabels.action') },
-    { key: 'free', emoji: '⚡', label: t('bodyRichTextEditor.iconLabels.free') },
-    { key: 'skull', emoji: '💀', label: t('bodyRichTextEditor.iconLabels.skull') },
-    { key: 'cultist', emoji: '👤', label: t('bodyRichTextEditor.iconLabels.cultist') },
-    { key: 'tablet', emoji: '📜', label: t('bodyRichTextEditor.iconLabels.tablet') },
-    { key: 'elderThing', emoji: '👹', label: t('bodyRichTextEditor.iconLabels.elderThing') },
-    { key: 'tentacle', emoji: '🐙', label: t('bodyRichTextEditor.iconLabels.tentacle') },
-    { key: 'elderSign', emoji: '⭐', label: t('bodyRichTextEditor.iconLabels.elderSign') },
-    { key: 'fist', emoji: '👊', label: t('bodyRichTextEditor.iconLabels.fist') },
-    { key: 'book', emoji: '📚', label: t('bodyRichTextEditor.iconLabels.book') },
-    { key: 'foot', emoji: '🦶', label: t('bodyRichTextEditor.iconLabels.foot') },
-    { key: 'brain', emoji: '🧠', label: t('bodyRichTextEditor.iconLabels.brain') },
-    { key: 'wild', emoji: '❓', label: t('bodyRichTextEditor.iconLabels.wild') },
-    { key: 'dot', emoji: '🔵', label: t('bodyRichTextEditor.iconLabels.dot') },
-    { key: 'curse', emoji: '🌑', label: t('bodyRichTextEditor.iconLabels.curse') },
-    { key: 'bless', emoji: '🌟', label: t('bodyRichTextEditor.iconLabels.bless') },
-    { key: 'frost', emoji: '❄️', label: t('bodyRichTextEditor.iconLabels.frost') },
-    { key: 'investigator', emoji: '🕵️', label: t('bodyRichTextEditor.iconLabels.investigator') },
-    { key: 'rogue', emoji: '🚶', label: t('bodyRichTextEditor.iconLabels.rogue') },
-    { key: 'survivor', emoji: '🏕️', label: t('bodyRichTextEditor.iconLabels.survivor') },
-    { key: 'guardian', emoji: '🛡️', label: t('bodyRichTextEditor.iconLabels.guardian') },
-    { key: 'mystic', emoji: '🧘', label: t('bodyRichTextEditor.iconLabels.mystic') },
-    { key: 'seeker', emoji: '🔍', label: t('bodyRichTextEditor.iconLabels.seeker') }
-  ];
 });
 
 // Track last cursor position for handleInput
@@ -1287,8 +1182,8 @@ const insertColumnLayout = () => {
   resetColumnConfig();
 };
 
-const handleIconSelect = (emoji: string) => {
-  insertText(emoji);
+const handleIconSelect = (token: string) => {
+  insertText(token);
   showIconPopover.value = false;
 };
 
@@ -1299,6 +1194,13 @@ const handleKeywordSelect = (value: string) => {
 </script>
 
 <style scoped>
+/* bin/build_text_icons.py 仅将 25 个卡牌符号映射到渲染器字形，正文其余字符沿用原字体。 */
+@font-face {
+  font-family: 'ArkhamTextIcons';
+  src: url('../assets/arkham-text-icons.woff2') format('woff2');
+  font-display: swap;
+}
+
 .body-rich-text-editor {
   display: flex;
   flex-direction: column;
@@ -1364,7 +1266,7 @@ const handleKeywordSelect = (value: string) => {
   border: none;
   outline: none;
   resize: none;
-  font-family: 'Fira Code', 'Consolas', 'Monaco', monospace;
+  font-family: 'ArkhamTextIcons', 'Fira Code', 'Consolas', 'Monaco', monospace;
   font-size: 14px;
   line-height: 1.6;
   background: transparent;
@@ -1444,9 +1346,9 @@ const handleKeywordSelect = (value: string) => {
 /* Icon grid styles */
 .icon-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 4px;
-  max-height: 320px;
+  max-height: min(320px, 70vh);
   overflow-y: auto;
 }
 
@@ -1455,30 +1357,35 @@ const handleKeywordSelect = (value: string) => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 8px 4px;
-  border-radius: 4px;
+  padding: 5px 2px;
+  min-width: 0;
+  background: transparent;
+  color: var(--fg);
+  border-radius: var(--r);
   cursor: pointer;
   transition: background-color 0.2s;
   min-height: 52px;
   border: 1px solid transparent;
 }
 
-.icon-grid-item:hover {
-  background-color: rgba(128, 128, 128, 0.15);
+.icon-grid-item:hover,
+.icon-grid-item:focus-visible,
+.icon-grid-item.active {
+  background-color: var(--blue-bg);
+  color: var(--blue);
 }
 
-.icon-emoji {
-  font-size: 20px;
-  line-height: 1.2;
-  margin-bottom: 2px;
+.card-symbol {
+  font: 22px/1.25 'ArkhamTextIcons';
+  margin-bottom: 4px;
 }
 
 .icon-label {
-  font-size: 11px;
-  color: rgba(128, 128, 128, 0.8);
+  font-size: 12px;
+  color: var(--fg-2);
   text-align: center;
   line-height: 1.2;
-  max-width: 60px;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1492,8 +1399,7 @@ const handleKeywordSelect = (value: string) => {
 }
 
 .icon-grid--selectable .icon-grid-item.active {
-  border-color: var(--n-primary-color);
-  background-color: rgba(24, 160, 88, 0.08);
+  border-color: var(--blue);
 }
 
 .keyword-list {
@@ -1509,7 +1415,9 @@ const handleKeywordSelect = (value: string) => {
   align-items: center;
   justify-content: space-between;
   padding: 6px 8px;
-  border-radius: 4px;
+  background: transparent;
+  color: var(--fg);
+  border-radius: var(--r);
   cursor: pointer;
   transition: background-color 0.2s;
 }

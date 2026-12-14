@@ -1,131 +1,71 @@
 <template>
     <div class="form-pane">
-        <!-- 快速导航条 - 收起状态：小圆圈按钮 -->
-        <div
-            class="quick-nav-toggle"
-            v-if="isNavCollapsed && selectedFile && selectedFile.type === 'card' && currentCardType"
-            @click="isNavCollapsed = false">
-            <n-tooltip placement="left">
-                <template #trigger>
-                    <n-icon :size="20">
-                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-                            <path d="M64 144h384v48H64zm0 112h384v48H64zm0 112h384v48H64z" fill="currentColor"/>
-                        </svg>
-                    </n-icon>
-                </template>
-                展开导航
-            </n-tooltip>
-        </div>
-
-        <!-- 快速导航条 - 展开状态 -->
-        <div class="quick-nav" v-if="!isNavCollapsed && selectedFile && selectedFile.type === 'card' && currentCardType">
-            <!-- 收起按钮 -->
-            <n-tooltip placement="left">
-                <template #trigger>
-                    <div class="nav-item nav-collapse" @click="isNavCollapsed = true">
-                        <n-icon :size="16">
-                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-                                <path d="M184 112l144 144-144 144" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="48"/>
-                            </svg>
-                        </n-icon>
-                    </div>
-                </template>
-                收起导航
-            </n-tooltip>
-
-            <!-- 分隔线 -->
-            <div class="nav-divider"></div>
-
-            <!-- 导航项 -->
-            <n-tooltip placement="left" v-for="navItem in navigationItems" :key="navItem.id">
-                <template #trigger>
-                    <div
-                        class="nav-item"
-                        :class="{ active: activeSection === navItem.id }"
-                        @click="scrollToSection(navItem.id)">
-                        <n-icon :size="16">
-                            <component :is="navItem.icon" />
-                        </n-icon>
-                    </div>
-                </template>
-                {{ navItem.label }}
-            </n-tooltip>
-        </div>
-
         <div class="pane-header">
-            <n-space align="center" justify="space-between">
+            <n-space align="center" justify="space-between" style="width:100%">
                 <n-space align="center" size="small">
-                    <n-button v-if="!showFileTree" size="tiny" quaternary @click="$emit('toggle-file-tree')"
-                        class="header-button">
-                        <n-icon :component="FolderOpenOutline" />
-                    </n-button>
                     <span class="pane-title">
                         {{ selectedFile?.label || $t('cardEditor.panel.cardEditor') }}
-                        <span v-if="hasUnsavedChanges" class="unsaved-indicator">*</span>
+                        <span v-if="hasUnsavedChanges" class="unsaved-indicator">{{ $t('workspaceMain.editor.unsaved') }}</span>
                     </span>
+                    <n-space v-if="cardPackages.length" size="tiny" style="margin-left: 8px;">
+                        <n-tag v-for="pkg in cardPackages" :key="pkg.path" size="tiny" type="info">
+                            {{ pkg.name }}
+                        </n-tag>
+                    </n-space>
                 </n-space>
                 <n-space size="small">
-                    <n-button size="tiny" @click="triggerSaveAll" class="header-button" v-if="hasUnsavedFiles">
-                        {{ $t('cardEditor.panel.saveAll') }}
+                    <n-radio-group v-model:value="currentSide" v-if="ready && isDoubleSided" size="small">
+                        <n-radio-button value="front">{{ $t('cardEditor.panel.frontSide') }}</n-radio-button>
+                        <n-radio-button value="back">{{ $t('cardEditor.panel.backSide') }}</n-radio-button>
+                    </n-radio-group>
+                    <n-button size="small" @click="triggerSaveAll" v-if="hasUnsavedFiles" :loading="batchSaving" :disabled="saving || (!ready && selectedFile?.type === 'card' && !loadFailed)">
+                        {{ $t('cardEditor.panel.saveAll') }} ({{ unsavedFilesCount }})
                     </n-button>
-                    <n-button size="tiny" @click="showJsonModal = true" class="header-button" v-if="selectedFile">{{
+                    <n-button size="small" @click="showJsonModal = true" v-if="ready">{{
                         $t('cardEditor.panel.viewJson') }}</n-button>
-                    <n-button v-if="!showImagePreview" size="tiny" quaternary @click="$emit('toggle-image-preview')"
-                        class="header-button">
-                        <n-icon :component="ImageOutline" />
-                    </n-button>
+                    <n-dropdown v-if="selectedFile?.type === 'card' && currentCardType && sectionOptions.length"
+                        trigger="click" :value="activeSection" :options="sectionOptions" @select="scrollToSection">
+                        <n-button size="small" :title="$t('cardEditor.nav.jump')" :aria-label="$t('cardEditor.nav.jump')">
+                            <template #icon><n-icon :component="ListOutline" /></template>
+                        </n-button>
+                    </n-dropdown>
                 </n-space>
             </n-space>
         </div>
 
-        <div class="form-content">
+        <div ref="scrollArea" class="form-content" @scroll.passive="handleScroll">
             <!-- 未选择卡牌文件时的提示 -->
             <div v-if="!selectedFile || selectedFile.type !== 'card'" class="empty-state">
                 <div class="welcome-guide">
-                    <h2 class="welcome-title">{{ $t('cardEditor.panel.noCardSelected') }}</h2>
-                    <p class="welcome-subtitle">{{ $t('cardEditor.panel.createOrSelectCard') }}</p>
-
-                    <div class="guide-section">
-                        <h3 class="guide-title">{{ $t('cardEditor.panel.howToCreateCard') }}</h3>
-                        <div class="guide-steps">
-                            <div class="guide-step">
-                                <div class="step-icon">➕</div>
-                                <div class="step-content">
-                                    <span class="step-text">{{ $t('cardEditor.panel.clickPlusButton') }}</span>
-                                </div>
-                            </div>
-                            <div class="guide-step">
-                                <div class="step-icon">🖱️</div>
-                                <div class="step-content">
-                                    <span class="step-text">{{ $t('cardEditor.panel.rightClickFileTree') }}</span>
-                                </div>
-                            </div>
-                            <div class="guide-step">
-                                <div class="step-icon">📁</div>
-                                <div class="step-content">
-                                    <span class="step-text">{{ $t('cardEditor.panel.selectExistingCard') }}</span>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="welcome-footer">
-                        <p class="encourage-text">{{ $t('cardEditor.panel.getStarted') }}</p>
-                    </div>
+                    <span class="studio-mark" aria-hidden="true"></span>
+                    <h2>{{ $t('cardEditor.panel.noCardSelected') }}</h2>
+                    <p>{{ $t('cardEditor.panel.createOrSelectCard') }}</p>
+                    <n-button type="primary" block @click="emit('create-card', 'template')">
+                        <template #icon><n-icon :component="AlbumsOutline" /></template>
+                        {{ $t('workspaceMain.fileTree.template.entry') }}
+                    </n-button>
+                    <n-button block @click="emit('create-card', 'card')">
+                        <template #icon><n-icon :component="AddOutline" /></template>
+                        {{ $t('workspaceMain.fileTree.contextMenu.newCard') }}
+                    </n-button>
+                    <n-button v-if="!showFileTree" text @click="emit('toggle-file-tree')">
+                        <template #icon><n-icon :component="FolderOpenOutline" /></template>
+                        {{ $t('workspace.topbar.showTree') }}
+                    </n-button>
                 </div>
             </div>
 
+            <div v-else-if="loadFailed" class="empty-state">
+                <n-result status="error" :title="$t('cardEditor.panel.loadCardDataFailed')">
+                    <template #footer>
+                        <n-button @click="loadCardData()">{{ $t('workspaceMain.editor.reload') }}</n-button>
+                    </template>
+                </n-result>
+            </div>
+            <div v-else-if="!ready" class="empty-state"><n-spin /></div>
             <!-- 卡牌编辑器内容 -->
-            <n-scrollbar v-else>
+            <template v-else>
                 <div class="form-wrapper">
-                    <!-- 双面卡牌标签页切换 -->
-                    <div v-if="isDoubleSided" class="card-side-selector">
-                        <n-radio-group v-model:value="currentSide" size="medium">
-                            <n-radio-button value="front">{{ $t('cardEditor.panel.frontSide') }}</n-radio-button>
-                            <n-radio-button value="back">{{ $t('cardEditor.panel.backSide') }}</n-radio-button>
-                        </n-radio-group>
-                    </div>
-
                     <!-- 单面卡牌或当前选中面的编辑器 -->
                     <div v-if="!isDoubleSided || currentSide === 'front'">
                         <CardSideEditor
@@ -160,49 +100,80 @@
 
                     <!-- 共享组件区域 -->
                     <div class="shared-components" v-if="hasAnyValidCardData">
-                        <!-- TTS脚本编辑器 -->
-                        <div ref="ttsScriptSection">
-                            <TtsScriptEditor :card-data="currentCardData" :card-type="currentCardType"
-                                :is-double-sided="isDoubleSided" :current-side="currentSide"
-                                @update-tts-script="updateTtsScript" />
-                        </div>
-
                         <!-- 卡牌标签编辑器 -->
                         <div ref="tagsSection">
                             <CardTagsEditor :card-data="currentCardData" :side="currentSide"
                                 @update-tags="updateCardTags" />
                         </div>
 
-                        <!-- 牌库选项编辑器 -->
+                        <!-- 牌库选项编辑器（调查员的构筑限制在这里） -->
                         <div ref="deckOptionsSection">
                             <DeckOptionEditor :card-data="currentCardData" :card-type="currentSideType"
                                 :is-double-sided="isDoubleSided" :current-side="currentSide"
                                 @update-deck-options="updateDeckOptions" />
                         </div>
+
+                        <!-- TTS脚本编辑器（默认收起，放在最后） -->
+                        <div ref="ttsScriptSection">
+                            <TtsScriptEditor :card-data="currentCardData" :card-type="currentCardType"
+                                :is-double-sided="isDoubleSided" :current-side="currentSide"
+                                @update-tts-script="updateTtsScript" />
+                        </div>
                     </div>
 
-                    <!-- 操作按钮 -->
-                    <div class="form-actions">
-                        <n-space>
-                            <n-button type="primary" @click="saveCard" :loading="saving">
-                                {{ $t('cardEditor.panel.saveCard') }}
-                                <span class="keyboard-shortcut">{{ $t('cardEditor.panel.ctrlS') }}</span>
-                            </n-button>
-                            <n-button @click="previewCard" :loading="generating">{{ $t('cardEditor.panel.previewCard')
-                                }}</n-button>
-                            <n-button @click="exportCard" :loading="exporting" :disabled="!hasValidCardData">{{
-                                $t('cardEditor.panel.exportImage') }}</n-button>
-                            <!-- 版本转换按钮 - 仅在非2.0版本且有有效卡牌数据时显示 -->
-                            <n-button v-if="!isDoubleSided && hasValidCardData" @click="showVersionConvertDialog = true"
-                                type="warning" ghost>
-                                {{ $t('cardEditor.panel.convertToV2') }}
-                            </n-button>
-                            <n-button @click="resetForm">{{ $t('cardEditor.panel.reset') }}</n-button>
-                        </n-space>
-                    </div>
                 </div>
-            </n-scrollbar>
+            </template>
         </div>
+        <div class="form-actions" v-if="ready">
+            <n-button type="primary" @click="saveCard" :loading="saving" :disabled="batchSaving">
+                {{ templateDraft ? tr('save') : $t('cardEditor.panel.saveCard') }}
+                <kbd class="keyboard-shortcut">{{ $t('cardEditor.panel.ctrlS') }}</kbd>
+            </n-button>
+            <n-button @click="previewCard" :loading="generating" :disabled="!hasValidCardData">
+                {{ $t('cardEditor.panel.previewCard') }}
+            </n-button>
+            <n-button v-if="!templateDraft || templateDraft.original" @click="openTemplateDialog(true)">
+                {{ templateDraft ? tr('copy') : tr('saveAs') }}
+            </n-button>
+            <n-button v-if="!templateDraft" @click="exportCard" :loading="exporting" :disabled="!hasValidCardData">
+                {{ $t('cardEditor.panel.exportImage') }}
+            </n-button>
+            <n-popover trigger="click" placement="top-end">
+                <template #trigger>
+                    <n-button :title="$t('workspaceMain.editor.more')" :aria-label="$t('workspaceMain.editor.more')">•••</n-button>
+                </template>
+                <n-space vertical>
+                    <n-button text v-if="!isDoubleSided && hasValidCardData" @click="showVersionConvertDialog = true">
+                        {{ $t('cardEditor.panel.convertToV2') }}
+                    </n-button>
+                    <n-popconfirm @positive-click="resetForm">
+                        <template #trigger>
+                            <n-button text type="error">{{ $t('cardEditor.panel.reset') }}</n-button>
+                        </template>
+                        {{ $t('workspaceMain.editor.reset') }}
+                    </n-popconfirm>
+                </n-space>
+            </n-popover>
+        </div>
+
+        <n-modal v-model:show="templateDialog" :mask-closable="!savingTemplate" :close-on-esc="!savingTemplate">
+            <n-card style="width:min(420px,94vw)" :title="templateOriginal ? tr('save') : tr('saveAs')" role="dialog" aria-modal="true">
+                <n-space vertical>
+                    <label for="template-name">{{ tr('templateName') }}</label>
+                    <n-input id="template-name" v-model:value="templateName" maxlength="80" show-count
+                        :disabled="savingTemplate" @keydown.enter.prevent="submitTemplate" />
+                    <n-text depth="3">{{ tr('storage') }}</n-text>
+                    <n-text type="error" v-if="templateError">{{ templateError }}</n-text>
+                </n-space>
+                <template #footer>
+                    <n-space justify="end">
+                        <n-button @click="templateDialog = false" :disabled="savingTemplate">{{ tr('cancel') }}</n-button>
+                        <n-button type="primary" @click="submitTemplate" :loading="savingTemplate"
+                            :disabled="!templateName.trim()">{{ tr('save') }}</n-button>
+                    </n-space>
+                </template>
+            </n-card>
+        </n-modal>
 
         <!-- JSON查看模态框 -->
         <n-modal v-model:show="showJsonModal" style="width: 80%; max-width: 800px;">
@@ -231,35 +202,6 @@
             </n-card>
         </n-modal>
 
-        <!-- 保存确认对话框 -->
-        <n-modal v-model:show="showSaveConfirmDialog">
-            <n-card style="width: 450px" :title="$t('cardEditor.panel.saveConfirmation')" :bordered="false" size="huge"
-                role="dialog" aria-modal="true">
-                <n-space vertical>
-                    <n-alert type="warning" :title="$t('cardEditor.panel.unsavedChanges')">
-                        <template #icon>
-                            <n-icon :component="WarningOutline" />
-                        </template>
-                        {{ $t('cardEditor.panel.hasUnsavedChangesMessage') }}
-                    </n-alert>
-                    <n-space vertical size="small">
-                        <p><strong>{{ selectedFile?.label }}</strong></p>
-                        <p style="color: #666; font-size: 12px;">
-                            {{ $t('cardEditor.panel.changesWillBeLost') }}
-                        </p>
-                    </n-space>
-                </n-space>
-                <template #footer>
-                    <n-space justify="end">
-                        <n-button @click="discardChanges">{{ $t('cardEditor.panel.dontSave') }}</n-button>
-                        <n-button @click="showSaveConfirmDialog = false">{{ $t('cardEditor.panel.cancel') }}</n-button>
-                        <n-button type="primary" @click="saveAndSwitch" :loading="saving">{{ $t('cardEditor.panel.save')
-                            }}</n-button>
-                    </n-space>
-                </template>
-            </n-card>
-        </n-modal>
-
         <!-- 版本转换确认对话框 -->
         <n-modal v-model:show="showVersionConvertDialog">
             <n-card style="width: 500px" :title="$t('cardEditor.panel.convertToV2Confirm')" :bordered="false"
@@ -280,7 +222,7 @@
                             }}</p>
                         <p><strong>{{ $t('cardEditor.panel.currentType') }}:</strong> {{ currentCardData.type || '未知类型'
                             }}</p>
-                        <p v-if="currentCardData.type" style="color: #666; font-size: 12px;">
+                        <p v-if="currentCardData.type" style="color: var(--fg-3); font-size: 12px;">
                             {{ $t('cardEditor.panel.autoSetBackType') }}: <strong>{{
                                 getDefaultBackType(currentCardData.type)?.type || '标准卡背' }}</strong>
                         </p>
@@ -301,10 +243,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, reactive, watch, onMounted, onUnmounted, nextTick } from 'vue';
+import { h, ref, computed, reactive, watch, onMounted, onUnmounted, nextTick } from 'vue';
 import {
-    FolderOpenOutline,
-    ImageOutline,
+    AlbumsOutline, AddOutline, FolderOpenOutline, ListOutline,
     WarningOutline,
     CopyOutline,
     DocumentTextOutline,
@@ -316,7 +257,7 @@ import {
     PricetagOutline,
     OptionsOutline
 } from '@vicons/ionicons5';
-import { useMessage } from 'naive-ui';
+import { NIcon, useMessage } from 'naive-ui';
 import { useI18n } from 'vue-i18n';
 import type { TreeOption } from 'naive-ui';
 // 【新增】导入新的组件
@@ -328,15 +269,21 @@ import CardSideEditor from './CardSideEditor.vue';
 import { cardTypeConfigs as cardTypeConfigsZh, cardTypeOptions as cardTypeOptionsZh, cardBackConfigs as cardBackConfigsZh, type CardTypeConfig, getDefaultBackType as getDefaultBackTypeZh } from '@/config/cardTypeConfigs';
 import { cardTypeConfigs as cardTypeConfigsEn, cardTypeOptions as cardTypeOptionsEn, cardBackConfigs as cardBackConfigsEn, getDefaultBackType as getDefaultBackTypeEn } from '@/config/cardTypeConfigsEn';
 
-import { WorkspaceService, CardService, ConfigService, LanguageConfigService, TtsScriptService } from '@/api';
+import { WorkspaceService, CardService, ConfigService, LanguageConfigService, TtsScriptService, ContentPackageService } from '@/api';
 import type { CardData } from '@/api/types';
 import TtsScriptEditor from './TtsScriptEditor.vue';
 import CardTagsEditor from './CardTagsEditor.vue';
 import { generateUpgradePowerWordScript } from '@/config/upgrade-script-generator';
 
+import { TemplateService, type TemplateSummary } from '@/api/template-service';
+import type { TemplateDraft } from '@/config/cardTemplates';
+
 interface Props {
+    templateDraft?: TemplateDraft;
+    active: boolean;
+    batchSaving: boolean;
+    readDraft: (path: string) => { data: CardData; original: string } | null;
     showFileTree: boolean;
-    showImagePreview: boolean;
     selectedFile?: TreeOption | null;
     isMobile?: boolean;
     unsavedFilesCount?: number; // 新增：未保存文件数量
@@ -345,14 +292,15 @@ interface Props {
 const props = defineProps<Props>();
 
 const emit = defineEmits<{
+    'template-saved': [item: TemplateSummary];
+    'create-card': [kind: 'card' | 'template'];
     'toggle-file-tree': [];
-    'toggle-image-preview': [];
     'update-preview-image': [image: string | { front: string; back?: string }];
     'update-preview-side': [side: 'front' | 'back'];
     'update-preview-loading': [loading: boolean];
     'refresh-file-tree': [];
     'save-to-cache': [filePath: string, data: any]; // 新增：保存到暂存
-    'load-from-cache': [filePath: string]; // 新增：从暂存加载（用于事件通知）
+    'show-preview': [];
     'clear-cache': [filePath: string]; // 新增：清除暂存
     'trigger-save-all': []; // 新增：触发保存所有未保存文件
 }>();
@@ -368,7 +316,8 @@ const cardTypeConfigs = computed(() => {
 });
 
 const cardTypeOptions = computed(() => {
-    return locale.value === 'en' ? cardTypeOptionsEn : cardTypeOptionsZh;
+    const options = locale.value === 'en' ? cardTypeOptionsEn : cardTypeOptionsZh;
+    return options.map(option => ({ ...option, label: option.label.replace(/^[^\p{L}\p{N}]+/u, '').replace(/ -+$/, '') }));
 });
 
 // ============== 哈希计算辅助方法 ==============
@@ -602,15 +551,13 @@ const ensureRuleMiniBack = () => {
 // 原始数据状态 - 用于检测修改
 const originalCardData = ref<string>('');
 
-// 原始文件信息 - 用于记住需要保存的文件
-const originalFileInfo = ref<{ path: string; label: string } | null>(null);
-
-// 待切换的文件
-const pendingSwitchFile = ref<TreeOption | null>(null);
-
+const ready = ref(false);
+const loadFailed = ref(false);
+let loadId = 0;
+let previewId = 0;
+const scrollArea = ref<HTMLElement | null>(null);
 const currentCardType = ref('');
 const showJsonModal = ref(false);
-const showSaveConfirmDialog = ref(false);
 const showVersionConvertDialog = ref(false);
 const saving = ref(false);
 const generating = ref(false);
@@ -636,173 +583,70 @@ const loadLanguageOptions = async () => {
 };
 
 // 快速导航相关
-const cardTypeSection = ref<HTMLElement | null>(null);
-const propertiesSection = ref<HTMLElement | null>(null);
-const illustrationSection = ref<HTMLElement | null>(null);
-const textLayoutSection = ref<HTMLElement | null>(null);
-const cardInfoSection = ref<HTMLElement | null>(null);
 const ttsScriptSection = ref<HTMLElement | null>(null);
 const tagsSection = ref<HTMLElement | null>(null);
 const deckOptionsSection = ref<HTMLElement | null>(null);
 const activeSection = ref<string>('cardType');
-const isNavCollapsed = ref<boolean>(true); // 导航条收起状态（默认收起）
 
-// CardSideEditor组件ref（用于访问暴露的section refs）
-const frontCardSideEditorRef = ref<any>(null);
-const backCardSideEditorRef = ref<any>(null);
+const frontCardSideEditorRef = ref<InstanceType<typeof CardSideEditor> | null>(null);
+const backCardSideEditorRef = ref<InstanceType<typeof CardSideEditor> | null>(null);
+const sideEditor = computed(() => isDoubleSided.value && currentSide.value === 'back'
+    ? backCardSideEditorRef.value : frontCardSideEditorRef.value);
 
-// 导航项配置
-const navigationItems = computed(() => {
-    if (!hasAnyValidCardData.value) return [];
-
-    const items = [
-        {
-            id: 'cardType',
-            label: t('cardEditor.nav.cardType'),
-            icon: DocumentTextOutline
-        },
-        {
-            id: 'properties',
-            label: t('cardEditor.nav.properties'),
-            icon: ColorPaletteOutline
-        }
-    ];
-
-    // 如果有图片，添加插画布局导航项
-    if (currentCardData.picture_base64 || (currentCardData.back?.picture_base64)) {
-        items.push({
-            id: 'illustration',
-            label: t('cardEditor.nav.illustration'),
-            icon: ImagesOutline
-        });
-    }
-
-    items.push(
-        {
-            id: 'textLayout',
-            label: t('cardEditor.nav.textLayout'),
-            icon: TextOutline
-        },
-        {
-            id: 'cardInfo',
-            label: t('cardEditor.nav.cardInfo'),
-            icon: InformationCircleOutline
-        },
-        {
-            id: 'ttsScript',
-            label: t('cardEditor.nav.ttsScript'),
-            icon: CodeSlashOutline
-        },
-        {
-            id: 'tags',
-            label: t('cardEditor.nav.tags'),
-            icon: PricetagOutline
-        },
-        {
-            id: 'deckOptions',
-            label: t('cardEditor.nav.deckOptions'),
-            icon: OptionsOutline
-        }
-    );
-
-    return items;
+// 下拉菜单和滚动高亮使用相同的顺序，只展示当前卡面可用的区域。
+const sections = computed(() => {
+    const side = sideEditor.value;
+    if (!side || !hasAnyValidCardData.value) return [];
+    return [
+        { key: 'cardType', icon: DocumentTextOutline, el: side.cardTypeSection },
+        { key: 'properties', icon: ColorPaletteOutline, el: side.propertiesSection },
+        { key: 'textLayout', icon: TextOutline, el: side.textLayoutSection, available: side.hasTextTab },
+        { key: 'illustration', icon: ImagesOutline, el: side.illustrationSection, available: side.hasIllustration },
+        { key: 'cardInfo', icon: InformationCircleOutline, el: side.cardInfoSection },
+        { key: 'tags', icon: PricetagOutline, el: tagsSection.value },
+        { key: 'deckOptions', icon: OptionsOutline, el: deckOptionsSection.value,
+            available: currentSideType.value === '调查员' || currentSideType.value === '调查员背面' },
+        { key: 'ttsScript', icon: CodeSlashOutline, el: ttsScriptSection.value }
+    ].filter(item => item.available ?? !!item.el);
 });
 
-// 辅助函数：从 ref 获取真实 DOM 元素（处理组件实例的情况）
-const getElementFromRef = (refValue: any): HTMLElement | null => {
-    if (!refValue) return null;
-    // 如果是组件实例（有 $el 属性），返回 $el
-    if (refValue.$el && refValue.$el instanceof HTMLElement) {
-        return refValue.$el;
-    }
-    // 如果已经是 DOM 元素，直接返回
-    if (refValue instanceof HTMLElement) {
-        return refValue;
-    }
-    return null;
+const sectionOptions = computed(() => sections.value.map(item => ({
+    key: item.key,
+    label: t(`cardEditor.nav.${item.key}`),
+    icon: () => h(NIcon, null, { default: () => h(item.icon) })
+})));
+
+// 多个末尾章节可能共用同一个滚动终点，记录用户实际选择的章节。
+let bottomSection = '';
+const scrollToSection = async (key: string) => {
+    if (key === 'illustration') sideEditor.value?.expandIllustrationLayout();
+    if (key === 'textLayout') updateActiveFieldGroup(currentSide.value, 'text');
+    await nextTick();
+    const target = sections.value.find(item => item.key === key)?.el;
+    const area = scrollArea.value;
+    if (!target || !area) return;
+    const offset = target.getBoundingClientRect().top - area.getBoundingClientRect().top;
+    bottomSection = offset >= area.scrollHeight - area.clientHeight - area.scrollTop - 1 ? key : '';
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView({ behavior: reducedMotion ? 'instant' : 'smooth', block: 'start' });
+    activeSection.value = key;
 };
 
-// 滚动到指定区域
-const scrollToSection = async (sectionId: string) => {
-    const formContent = document.querySelector('.form-content');
-    if (!formContent) return;
-
-    // 获取当前活动的CardSideEditor（根据单双面和当前面）
-    const activeCardSideEditor = (!isDoubleSided.value || currentSide.value === 'front')
-        ? frontCardSideEditorRef.value
-        : backCardSideEditorRef.value;
-
-    // 特殊处理：如果是插画布局导航项，先展开插画布局编辑器
-    if (sectionId === 'illustration' && activeCardSideEditor?.expandIllustrationLayout) {
-        activeCardSideEditor.expandIllustrationLayout();
-        // 等待 DOM 更新完成
-        await nextTick();
-    }
-
-    // 构建section映射，优先从CardSideEditor获取子组件refs，并转换为真实 DOM 元素
-    // 注意：defineExpose 暴露的 ref 会被自动解包，所以不需要 .value
-    const sectionMap: Record<string, HTMLElement | null> = {
-        cardType: getElementFromRef(activeCardSideEditor?.cardTypeSection) || getElementFromRef(cardTypeSection.value),
-        properties: getElementFromRef(activeCardSideEditor?.propertiesSection) || getElementFromRef(propertiesSection.value),
-        illustration: getElementFromRef(activeCardSideEditor?.illustrationSection) || getElementFromRef(illustrationSection.value),
-        textLayout: getElementFromRef(activeCardSideEditor?.textLayoutSection) || getElementFromRef(textLayoutSection.value),
-        cardInfo: getElementFromRef(activeCardSideEditor?.cardInfoSection) || getElementFromRef(cardInfoSection.value),
-        ttsScript: getElementFromRef(ttsScriptSection.value),
-        tags: getElementFromRef(tagsSection.value),
-        deckOptions: getElementFromRef(deckOptionsSection.value)
-    };
-
-    const targetSection = sectionMap[sectionId];
-    if (targetSection) {
-        // 使用 scrollIntoView 滚动到目标位置
-        targetSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        activeSection.value = sectionId;
-
-        // 滚动完成后自动收起导航栏
-        isNavCollapsed.value = true;
-    }
-};
-
-// 监听滚动事件，更新当前激活的导航项
-const handleScroll = () => {
-    const formContent = document.querySelector('.form-content');
-    if (!formContent) return;
-
-    // 获取当前活动的CardSideEditor（根据单双面和当前面）
-    const activeCardSideEditor = (!isDoubleSided.value || currentSide.value === 'front')
-        ? frontCardSideEditorRef.value
-        : backCardSideEditorRef.value;
-
-    // 使用 getElementFromRef 转换所有 refs 为真实 DOM 元素
-    // 注意：defineExpose 暴露的 ref 会被自动解包，所以不需要 .value
-    const sections = [
-        { id: 'cardType', ref: getElementFromRef(activeCardSideEditor?.cardTypeSection) || getElementFromRef(cardTypeSection.value) },
-        { id: 'properties', ref: getElementFromRef(activeCardSideEditor?.propertiesSection) || getElementFromRef(propertiesSection.value) },
-        { id: 'illustration', ref: getElementFromRef(activeCardSideEditor?.illustrationSection) || getElementFromRef(illustrationSection.value) },
-        { id: 'textLayout', ref: getElementFromRef(activeCardSideEditor?.textLayoutSection) || getElementFromRef(textLayoutSection.value) },
-        { id: 'cardInfo', ref: getElementFromRef(activeCardSideEditor?.cardInfoSection) || getElementFromRef(cardInfoSection.value) },
-        { id: 'ttsScript', ref: getElementFromRef(ttsScriptSection.value) },
-        { id: 'tags', ref: getElementFromRef(tagsSection.value) },
-        { id: 'deckOptions', ref: getElementFromRef(deckOptionsSection.value) }
-    ];
-
-    let currentActive = 'cardType';
-    const containerTop = formContent.getBoundingClientRect().top;
-
-    for (const section of sections) {
-        const sectionElement = section.ref;
-        if (sectionElement) {
-            const rect = sectionElement.getBoundingClientRect();
-            const relativeTop = rect.top - containerTop;
-
-            // 如果元素在视口内或已经滚过
-            if (relativeTop <= 100) {
-                currentActive = section.id;
-            }
+const handleScroll = (event: Event) => {
+    const container = event.currentTarget as HTMLElement;
+    const top = container.getBoundingClientRect().top;
+    if (bottomSection && container.scrollHeight - container.clientHeight - container.scrollTop < 2) {
+        const target = sections.value.find(section => section.key === bottomSection)?.el;
+        if (target && target.getBoundingClientRect().top >= top - 16) {
+            activeSection.value = bottomSection;
+            return;
         }
     }
-
-    activeSection.value = currentActive;
+    let active = 'cardType';
+    for (const { key, el } of sections.value) {
+        if (el && el.getBoundingClientRect().top <= top + 48) active = key;
+    }
+    activeSection.value = active;
 };
 
 // 防抖相关状态
@@ -812,6 +656,9 @@ const lastDataSnapshot = ref<string>('');
 
 // 【新增】处理面数据更新的函数
 const updateCardSideData = (side: string, fieldKey: string, value: any) => {
+    if (fieldKey === 'art_version' && side === 'front' && isDoubleSided.value && currentCardData.back) {
+        currentCardData.back.art_version = value;
+    }
     // 检查是否为带索引的字段（如 "attribute[0]"）
     const indexedFieldMatch = fieldKey.match(/^(.+)\[(\d+)\]$/);
 
@@ -912,6 +759,7 @@ const updateCardSideType = (side: string, newType: string) => {
             const defaultBackConfig = getDefaultBackType(newType);
             if (defaultBackConfig) {
                 currentCardData.back.type = defaultBackConfig.type;
+                if (currentCardData.art_version) currentCardData.back.art_version = currentCardData.art_version;
                 // 如果需要设置is_back字段
                 if (defaultBackConfig.is_back !== undefined) {
                     currentCardData.back.is_back = defaultBackConfig.is_back;
@@ -1056,39 +904,14 @@ const triggerDebouncedPreviewUpdate = () => {
     // 标记用户正在编辑
     isUserEditing.value = true;
 
-    // 设置新的防抖定时器 - 1秒后执行
-    debounceTimer.value = window.setTimeout(async () => {
-        try {
-            console.log('🖼️ 防抖预览更新开始');
-
-            // 只有数据真正发生变化才更新预览
-            const currentSnapshot = JSON.stringify(currentCardData);
-            if (currentSnapshot === lastDataSnapshot.value) {
-                console.log('🔄 数据未变化，跳过预览更新');
-                return;
-            }
-
-            lastDataSnapshot.value = currentSnapshot;
-
-            // 检查是否正在生成中，避免重复生成
-            if (generating.value) {
-                console.log('⚠️ 正在生成中，跳过预览更新');
-                return;
-            }
-
-            console.log('🔄 防抖预览更新，不显示特殊加载动画');
-
-            // 调用统一的autoGeneratePreview，不结束加载动画
-            await autoGeneratePreview(false);
-        } catch (error) {
-            console.warn('⚠️ 防抖预览更新失败:', error);
-            // 不显示错误消息，避免打扰用户编辑体验
-        } finally {
-            console.log('✅ 防抖预览更新完成');
-            isUserEditing.value = false;
-            debounceTimer.value = null;
-        }
-    }, 500); // 0.5秒防抖延迟
+    debounceTimer.value = window.setTimeout(() => {
+        debounceTimer.value = null;
+        isUserEditing.value = false;
+        const snapshot = JSON.stringify(currentCardData);
+        if (snapshot === lastDataSnapshot.value) return;
+        lastDataSnapshot.value = snapshot;
+        void autoGeneratePreview();
+    }, 500);
 };
 
 // 清除防抖定时器
@@ -1109,6 +932,7 @@ onMounted(async () => {
 
 // 检查是否有未保存的修改
 const hasUnsavedChanges = computed(() => {
+    if (!ready.value) return false;
     if (!props.selectedFile || props.selectedFile.type !== 'card') {
         return false;
     }
@@ -1142,7 +966,7 @@ const hasAnyValidCardData = computed(() => {
 
 // 检查是否有未保存的文件（用于显示"全部保存"按钮）
 const hasUnsavedFiles = computed(() => {
-    return (props.unsavedFilesCount ?? 0) > 0;
+    return (props.unsavedFilesCount ?? 0) > (hasUnsavedChanges.value ? 1 : 0);
 });
 
 // 触发保存所有未保存文件
@@ -1156,6 +980,7 @@ const currentFormConfig = computed((): CardTypeConfig | null => {
 
 // 更新currentCardType计算属性
 watch(currentSide, () => {
+    bottomSection = '';
     const editingData = currentSide.value === 'back' && currentCardData.back ? currentCardData.back : currentCardData;
     currentCardType.value = editingData.type || '';
     console.log(`🔄 切换到${currentSide.value}面，当前类型:`, currentCardType.value);
@@ -1188,12 +1013,46 @@ const updateTtsScript = (ttsData: { GMNotes: string; LuaScript: string; config?:
 
 // 添加防抖标志
 const isProcessingKeydown = ref(false);
+const tr = (key: string) => t('workspaceMain.fileTree.template.' + key);
+const templateDialog = ref(false);
+const templateName = ref('');
+const templateOriginal = ref<TemplateSummary>();
+const savingTemplate = ref(false);
+const templateError = ref('');
+
+function openTemplateDialog(copy: boolean) {
+    if (!currentCardData.type) return message.warning(tr('needType'));
+    templateOriginal.value = copy ? undefined : props.templateDraft?.original;
+    const name = props.templateDraft?.name || currentCardData.name || '';
+    templateName.value = copy && props.templateDraft ? name + tr('copySuffix') : name;
+    templateError.value = '';
+    templateDialog.value = true;
+}
+
+async function submitTemplate() {
+    if (!templateName.value.trim() || savingTemplate.value) return;
+    savingTemplate.value = true;
+    templateError.value = '';
+    try {
+        const result = await TemplateService.save(templateName.value.trim(), currentCardData, templateOriginal.value);
+        templateDialog.value = false;
+        message.success(tr('saved'));
+        if (props.templateDraft) emit('template-saved', result);
+    } catch (err) {
+        templateError.value = err instanceof Error ? err.message : tr('failed');
+    } finally {
+        savingTemplate.value = false;
+    }
+}
+
 const handleKeydown = async (event: KeyboardEvent) => {
+    if (!props.active || !ready.value) return;
     // Ctrl+S 保存
     if ((event.ctrlKey || event.metaKey) && event.code === 'KeyS') {
         event.preventDefault();
         event.stopPropagation();
 
+        if (templateDialog.value) return submitTemplate();
         // 防止重复处理
         if (isProcessingKeydown.value || saving.value) {
             console.log('阻止重复保存');
@@ -1220,86 +1079,44 @@ const saveOriginalData = () => {
     lastDataSnapshot.value = originalCardData.value;
 };
 
-// 自动生成卡图（如果数据有效的话）
+// 只允许当前卡牌最后一次请求更新预览，避免慢响应覆盖新卡面。
 const autoGeneratePreview = async (endLoadingAnimation = false) => {
-    // 只有当卡牌类型有值时才自动生成
-    if (currentCardData.type && currentCardData.type.trim()) {
-        try {
-            console.log('🔄 自动生成预览开始，结束加载动画:', endLoadingAnimation);
-
-            const result_card = await CardService.generateCard(currentCardData as CardData);
-            const imageBase64 = result_card?.image;
-
-            if (imageBase64) {
-                // 检查是否为双面卡牌
-                if (result_card?.back_image) {
-                    const doubleSidedImage = {
-                        front: imageBase64,
-                        back: result_card.back_image
-                    };
-                    emit('update-preview-image', doubleSidedImage);
-                    console.log('✅ 双面卡牌预览生成成功');
-                } else {
-                    emit('update-preview-image', imageBase64);
-                    console.log('✅ 单面卡牌预览生成成功');
-                }
-            }
-
-            // 【新增】如果需要结束加载动画，则结束
-            if (endLoadingAnimation) {
-                imagePreviewLoading.value = false;
-                emit('update-preview-loading', false);
-                console.log('✅ 自动生成完成，结束卡牌形状加载动画');
-            }
-        } catch (error) {
-            // 自动生成失败不显示错误消息，避免打扰用户
-            console.warn('自动生成卡图失败:', error);
-
-            // 如果需要结束加载动画，失败时也要结束
-            if (endLoadingAnimation) {
-                imagePreviewLoading.value = false;
-                emit('update-preview-loading', false);
-                console.log('❌ 自动生成失败，结束卡牌形状加载动画');
-            }
-        }
+    if (!ready.value || !currentCardData.type?.trim()) {
+        if (endLoadingAnimation) setLoading(false);
+        return false;
+    }
+    const id = ++previewId;
+    try {
+        const card = await CardService.generateCard(currentCardData as CardData);
+        if (id !== previewId || !card?.image) return false;
+        emit('update-preview-image', card.back_image
+            ? { front: card.image, back: card.back_image } : card.image);
+        return true;
+    } catch {
+        return false;
+    } finally {
+        if (id === previewId && imagePreviewLoading.value) setLoading(false);
     }
 };
 
-// 修改 loadCardData 方法，确保有默认语言
+const setLoading = (state: boolean) => {
+    imagePreviewLoading.value = state;
+    emit('update-preview-loading', state);
+};
+
 const loadCardData = async () => {
-    if (!props.selectedFile || props.selectedFile.type !== 'card' || !props.selectedFile.path) {
-        return;
-    }
-
-    let loadError = null; // 在try块外部定义
-
+    const filePath = props.selectedFile?.path;
+    if (props.selectedFile?.type !== 'card' || typeof filePath !== 'string') return;
+    const id = ++loadId;
+    loadFailed.value = false;
+    ready.value = false;
+    setLoading(true);
     try {
-        // 清除防抖定时器
-        clearDebounceTimer();
-
-        // 【修改】不在这里设置加载动画，由调用方设置
-        console.log('🔄 loadCardData：加载文件数据');
-
-        // 先清空卡牌类型，触发表单卸载
-        currentCardType.value = '';
-
-        // 清空当前数据
-        Object.keys(currentCardData).forEach(key => {
-            delete currentCardData[key];
-        });
-
-        // 等待DOM更新，确保表单完全卸载
-        await nextTick();
-
-        // 【新增】优先从暂存加载数据
-        let cardData: any = null;
-
-        // 尝试从暂存获取数据
-        const filePath = props.selectedFile.path;
-
-        // 先尝试正常加载文件内容
-        const content = await WorkspaceService.getFileContent(filePath);
-        cardData = JSON.parse(content || '{}');
+        const draft = props.readDraft(filePath);
+        const cardData = props.templateDraft ? JSON.parse(JSON.stringify(props.templateDraft.card))
+            : draft ? draft.data : JSON.parse(await WorkspaceService.getFileContent(filePath) || '{}');
+        if (id !== loadId) return;
+        if (!cardData || typeof cardData !== 'object' || Array.isArray(cardData)) throw new Error('Invalid card');
 
         // 加载新数据 - 修复：确保deck_options等关键字段正确加载
         const processedCardData = { ...cardData };
@@ -1322,25 +1139,7 @@ const loadCardData = async () => {
             ...processedCardData
         });
 
-        // 修复：确保deck_options字段被正确处理
-        if (cardData.deck_options && Array.isArray(cardData.deck_options)) {
-            currentCardData.deck_options = [...cardData.deck_options];
-            console.log('📚 加载deck_options数据:', currentCardData.deck_options.length, '个选项');
-            // 额外确认：延迟触发再次加载，确保DeckOptionEditor能收到数据
-            setTimeout(() => {
-                console.log('📚 延迟确认deck_options数据已设置:', currentCardData.deck_options);
-            }, 50);
-        } else if (cardData.deck_options !== undefined) {
-            currentCardData.deck_options = cardData.deck_options;
-            console.log('📚 加载deck_options数据:', currentCardData.deck_options);
-        } else {
-            // 明确设置为空数组，确保DeckOptionEditor能正确处理
-            currentCardData.deck_options = [];
-            console.log('📚 设置deck_options为空数组');
-        }
-
-        // 等待DOM更新，确保响应式数据已设置
-        await nextTick();
+        if (currentCardData.deck_options === undefined) currentCardData.deck_options = [];
 
         // 设置新的卡牌类型 - 确保在数据加载后设置
         currentCardType.value = cardData.type || '';
@@ -1348,76 +1147,46 @@ const loadCardData = async () => {
 
         // 如果是双面卡牌，确保背面数据结构完整
         if (cardData.version === '2.0') {
-            // 确保back对象存在
-            if (!cardData.back) {
-                cardData.back = {};
-            }
-
-            if (!cardData.back.language) {
-                cardData.back.language = cardData.language || 'zh';
-            }
-
-            // 【新增】如果背面类型为空，则自动设置默认背面类型
-            if (!cardData.back.type || cardData.back.type.trim() === '') {
-                const defaultBackConfig = getDefaultBackType(cardData.type || '');
-                if (defaultBackConfig) {
-                    cardData.back.type = defaultBackConfig.type;
-                    // 如果需要设置is_back字段
-                    if (defaultBackConfig.is_back !== undefined) {
-                        cardData.back.is_back = defaultBackConfig.is_back;
-                    }
-                    console.log(`🔄 加载时自动设置背面类型: ${defaultBackConfig.type}, is_back: ${defaultBackConfig.is_back}`);
+            const back = currentCardData.back ??= {};
+            if (!back.language) back.language = cardData.language || 'zh';
+            if (!back.type?.trim()) {
+                const defaults = getDefaultBackType(cardData.type || '');
+                if (defaults) {
+                    back.type = defaults.type;
+                    if (defaults.is_back !== undefined) back.is_back = defaults.is_back;
                 }
             }
-
-            console.log('🔄 双面卡牌背面数据初始化完成:', cardData.back);
         }
 
-        // 再次等待确保类型设置完成
+        ready.value = true;
         await nextTick();
-
-        // 保存原始数据状态
-        setTimeout(() => {
-            saveOriginalData();
-            console.log('💾 原始数据已保存，当前卡牌类型:', currentCardType.value);
-            // 【关键】加载完成后自动生成预览，并结束加载动画
-            autoGeneratePreview(true);
-        }, 100);
-    } catch (error) {
-        loadError = error; // 赋值给外部变量
-        console.error('加载卡牌数据失败:', loadError);
-        message.error(t('cardEditor.panel.loadCardDataFailed'));
-    } finally {
-        // 【修改】检查是否有加载错误
-        if (loadError) {
-            // 文件加载失败，结束加载动画
-            setTimeout(() => {
-                imagePreviewLoading.value = false;
-                emit('update-preview-loading', false);
-                console.log('❌ 文件加载失败，隐藏卡牌形状加载动画');
-            }, 300);
+        if (id !== loadId) return;
+        if (draft) {
+            originalCardData.value = draft.original;
+            lastDataSnapshot.value = JSON.stringify(currentCardData);
+            emit('clear-cache', filePath);
         } else {
-            console.log('✅ 文件加载成功，等待自动生成完成');
-
-            // 【重要】检查是否有有效数据
-            const hasValidData = currentCardData.name && currentCardData.name.trim() &&
-                currentCardData.type && currentCardData.type.trim();
-
-            if (!hasValidData) {
-                // 新创建的空卡牌，直接结束加载动画
-                imagePreviewLoading.value = false;
-                emit('update-preview-loading', false);
-                console.log('⚠️ 新卡牌无有效数据，结束卡牌形状加载动画');
-            } else {
-                console.log('✅ 文件加载成功，有有效数据，等待自动生成完成');
-            }
+            saveOriginalData();
         }
+        clearDebounceTimer();
+        void autoGeneratePreview(true);
+    } catch (error) {
+        if (id !== loadId) return;
+        ready.value = false;
+        loadFailed.value = true;
+        setLoading(false);
+        console.warn('加载卡牌失败', error);
     }
 };
 
 // 修改 saveCard 方法
 const saveCard = async () => {
-    const fileToSave = originalFileInfo.value || props.selectedFile;
+    if (props.templateDraft) {
+        openTemplateDialog(false);
+        return false;
+    }
+    if (!ready.value) return false;
+    const fileToSave = props.selectedFile;
     const frozenPath = fileToSave?.path;
     const frozenLabel = fileToSave?.label;
 
@@ -1443,7 +1212,10 @@ const saveCard = async () => {
 
     try {
         saving.value = true;
-        clearDebounceTimer();
+        if (debounceTimer.value !== null) {
+            clearDebounceTimer();
+            void autoGeneratePreview();
+        }
 
         // 保存前生成 GMNotes，确保脚本 ID 持久化（仅操作快照，避免污染实时表单数据）
         await ensureScriptIdByBackend(snapshotData);
@@ -1484,106 +1256,6 @@ const saveCard = async () => {
     } finally {
         snapshotData = null; // 显式清理快照引用，便于 GC
         saving.value = false;
-    }
-};
-
-// 保存并切换文件
-const saveAndSwitch = async () => {
-    const success = await saveCard();
-    if (success && pendingSwitchFile.value) {
-        showSaveConfirmDialog.value = false;
-
-        // 清空原始文件信息，因为已经保存了
-        originalFileInfo.value = null;
-
-        // 加载新文件
-        const fileToSwitch = pendingSwitchFile.value;
-        pendingSwitchFile.value = null;
-
-        // 如果是切换到新卡牌，先重置状态
-        if (fileToSwitch && fileToSwitch.type === 'card') {
-            console.log('🔄 保存后切换到新卡牌，重置编辑器状态');
-
-            // 1. 重置当前面为正面
-            currentSide.value = 'front';
-
-            // 2. 清空卡牌类型，触发表单卸载
-            currentCardType.value = '';
-
-            // 3. 通知父组件清空图片预览
-            emit('update-preview-image', '');
-
-            // 4. 清除防抖定时器
-            clearDebounceTimer();
-
-            // 5. 清空当前数据状态
-            Object.keys(currentCardData).forEach(key => {
-                delete currentCardData[key];
-            });
-
-            // 等待DOM更新，确保状态完全重置
-            await nextTick();
-
-            console.log('✅ 保存后编辑器状态重置完成，开始加载新卡牌数据');
-
-            // 【新增】保存并切换文件时显示加载动画
-            imagePreviewLoading.value = true;
-            emit('update-preview-loading', true);
-            console.log('🔄 保存并切换文件，开始显示卡牌形状加载动画');
-
-            // 触发文件切换逻辑
-            await loadCardData();
-        } else {
-            // 清空表单数据
-            clearFormData();
-        }
-    }
-};
-
-// 放弃修改并切换文件
-const discardChanges = () => {
-    showSaveConfirmDialog.value = false;
-    originalFileInfo.value = null;
-    const fileToSwitch = pendingSwitchFile.value;
-    pendingSwitchFile.value = null;
-    clearDebounceTimer();
-
-    // 如果是切换到新卡牌，先重置状态
-    if (fileToSwitch && fileToSwitch.type === 'card') {
-        console.log('🔄 放弃修改并切换到新卡牌，重置编辑器状态');
-
-        // 1. 重置当前面为正面
-        currentSide.value = 'front';
-
-        // 2. 清空卡牌类型，触发表单卸载
-        currentCardType.value = '';
-
-        // 3. 通知父组件清空图片预览
-        emit('update-preview-image', '');
-
-        // 4. 清空当前数据状态
-        Object.keys(currentCardData).forEach(key => {
-            delete currentCardData[key];
-        });
-
-        // 【新增】放弃修改并切换文件时显示加载动画
-        imagePreviewLoading.value = true;
-        emit('update-preview-loading', true);
-        console.log('🔄 放弃修改并切换文件，开始显示卡牌形状加载动画');
-
-        // 等待DOM更新，确保状态完全重置
-        nextTick(() => {
-            console.log('✅ 放弃修改后编辑器状态重置完成，开始加载新卡牌数据');
-            // 触发文件切换逻辑
-            loadCardData();
-        });
-    } else {
-        // 重新加载当前文件或清空数据
-        if (props.selectedFile && props.selectedFile.type === 'card') {
-            loadCardData();
-        } else {
-            clearFormData();
-        }
     }
 };
 
@@ -1666,8 +1338,11 @@ const previewCard = async () => {
         console.log('🔄 手动预览卡图，不显示特殊加载动画');
 
         // 【重要】调用统一的autoGeneratePreview，不结束加载动画
-        await autoGeneratePreview(false);
-        message.success(t('cardEditor.panel.cardPreviewGenerated'));
+        const id = loadId;
+        const ok = await autoGeneratePreview();
+        if (id !== loadId) return;
+        if (ok) emit('show-preview');
+        else message.error(t('workspaceMain.editor.previewFailed'));
     } catch (error) {
         console.error('预览卡图失败:', error);
     } finally {
@@ -1764,7 +1439,7 @@ const resetForm = () => {
     }
 
     currentCardType.value = '';
-    saveOriginalData();
+    emit('update-preview-image', '');
     message.info(t('cardEditor.panel.formReset'));
 };
 
@@ -1814,8 +1489,6 @@ const convertToVersion2 = async () => {
         // 关闭对话框
         showVersionConvertDialog.value = false;
 
-        // 保存原始数据状态，标记为已修改
-        saveOriginalData();
 
         // 触发防抖预览更新
         triggerDebouncedPreviewUpdate();
@@ -1823,9 +1496,7 @@ const convertToVersion2 = async () => {
         message.success(t('cardEditor.panel.versionConvertSuccess'));
 
         // 切换到背面编辑面，让用户可以看到新生成的背面
-        setTimeout(() => {
-            currentSide.value = 'back';
-        }, 300);
+        currentSide.value = 'back';
 
     } catch (error) {
         console.error('版本转换失败:', error);
@@ -1835,80 +1506,52 @@ const convertToVersion2 = async () => {
     }
 };
 
-// 监听选中文件变化
-watch(() => props.selectedFile, async (newFile, oldFile) => {
-    // 【修复】如果切换前的文件是卡牌且有未保存修改，暂存数据
-    // 注意：不能使用 hasUnsavedChanges，因为此时 props.selectedFile 已经变成新文件
-    if (oldFile && oldFile.type === 'card' && oldFile.path) {
-        const currentDataString = JSON.stringify(currentCardData);
-        const hasChanges = originalCardData.value !== currentDataString;
-
-        if (hasChanges) {
-            console.log('💾 检测到未保存修改，暂存当前数据:', oldFile.path);
-            emit('save-to-cache', oldFile.path as string, currentCardData);
+// 卡牌所属内容包
+const cardPackages = ref<Array<{ path: string; name: string }>>([]);
+watch(
+    [() => props.selectedFile, () => props.active],
+    async ([file, active], _, onCleanup) => {
+        cardPackages.value = [];
+        if (props.templateDraft || !active || file?.type !== 'card' || typeof file.path !== 'string') return;
+        let stale = false;
+        onCleanup(() => { stale = true; });
+        try {
+            const res = await ContentPackageService.getPackagesForCard(file.path);
+            if (!stale) cardPackages.value = res?.packages || [];
+        } catch {
+            // 扩展包信息不可用时仍允许编辑卡牌。
         }
+    },
+    { immediate: true }
+);
+
+// 只暂存成功读入且确实改动过的文件。保留磁盘基线，以便回到该卡时仍能判断修改状态。
+watch(() => props.selectedFile, async (file, oldFile) => {
+    if (ready.value && oldFile?.type === 'card' && typeof oldFile.path === 'string' &&
+        originalCardData.value !== JSON.stringify(currentCardData)) {
+        emit('save-to-cache', oldFile.path, { data: currentCardData, original: originalCardData.value });
     }
-
-    // 如果是切换到新文件，先重置状态
-    if (newFile && newFile !== oldFile) {
-        if (newFile.type === 'card') {
-            console.log('🔄 切换到新卡牌，重置编辑器状态');
-
-            // 1. 重置当前面为正面
-            currentSide.value = 'front';
-
-            // 2. 清空卡牌类型，触发表单卸载
-            currentCardType.value = '';
-
-            // 3. 通知父组件清空图片预览
-            emit('update-preview-image', '');
-
-            // 4. 清除防抖定时器
-            clearDebounceTimer();
-
-            // 5. 清空当前数据状态
-            Object.keys(currentCardData).forEach(key => {
-                delete currentCardData[key];
-            });
-
-            // 6. 重置导航栏状态
-            activeSection.value = 'cardType';
-            isNavCollapsed.value = true;
-
-            // 等待DOM更新，确保状态完全重置
-            await nextTick();
-
-            console.log('✅ 编辑器状态重置完成，开始加载新卡牌数据');
-        } else {
-            // 如果不是卡牌文件，也要清空预览
-            emit('update-preview-image', '');
-            console.log('🔄 切换到非卡牌文件，清空预览');
-        }
-    }
-
-    // 清空原始文件信息
-    originalFileInfo.value = null;
-
-    if (newFile && newFile.type === 'card') {
-        // 【新增】切换文件时显示加载动画
-        imagePreviewLoading.value = true;
-        emit('update-preview-loading', true);
-        console.log('🔄 切换文件，开始显示卡牌形状加载动画');
-
-        // 【新增】通知父组件加载数据（父组件会检查是否有暂存并调用相应方法）
-        emit('load-from-cache', newFile.path as string);
-
-        // 等待父组件处理完暂存逻辑后，如果没有暂存则正常加载
-        // 注意：这里不直接调用loadCardData，而是让WorkspaceMain决定
-    } else {
-        clearFormData();
-    }
+    ++loadId;
+    ++previewId;
+    ready.value = false;
+    loadFailed.value = false;
+    currentSide.value = 'front';
+    bottomSection = '';
+    activeSection.value = 'cardType';
+    clearFormData();
+    emit('update-preview-image', '');
+    setLoading(false);
+    if (scrollArea.value) scrollArea.value.scrollTop = 0;
+    if (file?.type !== 'card') return;
+    const id = loadId;
+    await nextTick();
+    if (id === loadId) await loadCardData();
 }, { immediate: true });
 
 // 监听卡牌数据变化，触发防抖预览更新
 watch(() => currentCardData, () => {
     // 只在用户编辑时触发防抖更新，避免初始加载时触发
-    if (!saving.value && props.selectedFile) {
+    if (ready.value && !saving.value && props.selectedFile) {
         triggerDebouncedPreviewUpdate();
     }
 }, { deep: true });
@@ -1917,70 +1560,12 @@ watch(() => currentCardData, () => {
 // 组件挂载时添加键盘事件监听器
 onMounted(() => {
     document.addEventListener('keydown', handleKeydown);
-
-    // 添加滚动监听
-    const formContent = document.querySelector('.form-content');
-    if (formContent) {
-        formContent.addEventListener('scroll', handleScroll);
-    }
 });
 
 // 从外部设置当前编辑的面（用于图片预览同步）
 const setSideFromExternal = (side: 'front' | 'back') => {
     currentSide.value = side;
     console.log(`🔄 从外部设置编辑器面为: ${side}`);
-};
-
-// 【新增】从暂存数据加载（外部调用）
-const loadFromCacheData = async (cachedData: any) => {
-    if (!cachedData) return;
-
-    try {
-        console.log('📂 从暂存数据加载卡牌');
-
-        // 清空卡牌类型，触发表单卸载
-        currentCardType.value = '';
-
-        // 清空当前数据
-        Object.keys(currentCardData).forEach(key => {
-            delete currentCardData[key];
-        });
-
-        // 等待DOM更新
-        await nextTick();
-
-        // 加载暂存数据
-        Object.keys(cachedData).forEach(key => {
-            if (key === 'deck_options' && Array.isArray(cachedData[key])) {
-                currentCardData[key] = [...cachedData[key]];
-            } else {
-                currentCardData[key] = cachedData[key];
-            }
-        });
-
-        // 设置卡牌类型
-        currentCardType.value = cachedData.type || '';
-
-        await nextTick();
-
-        // 保存原始数据状态
-        setTimeout(() => {
-            // 注意：从暂存加载时不更新originalCardData，保持未保存状态
-            lastDataSnapshot.value = JSON.stringify(currentCardData);
-            console.log('✅ 从暂存加载完成，保持未保存状态');
-
-            // 【修复】自动生成预览图片，并结束加载动画
-            autoGeneratePreview(true);
-        }, 100);
-
-    } catch (error) {
-        console.error('从暂存加载失败:', error);
-        message.error(t('cardEditor.panel.loadFromCacheFailed'));
-
-        // 加载失败也要结束加载动画
-        imagePreviewLoading.value = false;
-        emit('update-preview-loading', false);
-    }
 };
 
 // 【新增】保存所有未保存的文件
@@ -1997,7 +1582,7 @@ const saveAllUnsaved = async (unsavedPaths: string[], cacheMap: Map<string, any>
 
     for (const filePath of unsavedPaths) {
         try {
-            const cachedData = cacheMap.get(filePath);
+            const cachedData = cacheMap.get(filePath)?.data;
             if (!cachedData) {
                 console.warn(`⚠️ 文件 ${filePath} 没有暂存数据，跳过`);
                 continue;
@@ -2045,15 +1630,6 @@ const saveAllUnsaved = async (unsavedPaths: string[], cacheMap: Map<string, any>
     // 刷新文件树
     emit('refresh-file-tree');
 
-    // 如果当前文件也被保存了，更新原始数据状态
-    if (props.selectedFile?.path && unsavedPaths.includes(props.selectedFile.path as string)) {
-        const currentState = JSON.stringify(currentCardData);
-        const cachedState = JSON.stringify(cacheMap.get(props.selectedFile.path as string));
-        if (currentState === cachedState) {
-            saveOriginalData();
-        }
-    }
-
     // 显示保存结果
     if (successCount > 0 && failCount === 0) {
         message.success(t('cardEditor.panel.saveAllSuccess', { count: successCount }));
@@ -2066,206 +1642,75 @@ const saveAllUnsaved = async (unsavedPaths: string[], cacheMap: Map<string, any>
 
 // 导出方法供父组件调用
 defineExpose({
-    setSideFromExternal,
-    loadFromCacheData,
+    setSideFromExternal, sectionOptions, activeSection, scrollToSection,
+    saveCard, hasUnsavedChanges, saving, loadFailed,
     saveAllUnsaved,
     loadCardData // 暴露loadCardData方法供父组件调用
 });
 
 // 组件卸载时移除键盘事件监听器和清理定时器
 onUnmounted(() => {
+    ++loadId;
+    ++previewId;
     document.removeEventListener('keydown', handleKeydown);
     clearDebounceTimer();
-
-    // 移除滚动监听
-    const formContent = document.querySelector('.form-content');
-    if (formContent) {
-        formContent.removeEventListener('scroll', handleScroll);
-    }
 });
 </script>
 
 <style scoped>
 .form-pane {
     flex: 1;
-    min-width: 300px;
+    min-width: min(320px, 100%);
     width: 100%;
     display: flex;
     flex-direction: column;
-    background: rgba(255, 255, 255, 0.95);
-    backdrop-filter: blur(10px);
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
+    background: var(--bg-2);
     box-sizing: border-box;
     position: relative;
 }
 
-/* 快速导航条 */
-.quick-nav {
-    position: fixed;
-    right: 20px;
-    top: 80px;
-    z-index: 1000;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 8px 6px;
-    background: rgba(255, 255, 255, 0.95);
-    backdrop-filter: blur(10px);
-    border-radius: 8px;
-    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
-    border: 1px solid rgba(0, 0, 0, 0.05);
-}
-
-.nav-item {
-    width: 32px;
-    height: 32px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 6px;
-    cursor: pointer;
-    transition: all 0.2s ease;
-    color: #666;
-    background: transparent;
-}
-
-.nav-item:hover {
-    background: rgba(102, 126, 234, 0.1);
-    color: #667eea;
-    transform: scale(1.05);
-}
-
-.nav-item.active {
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-    color: white;
-    box-shadow: 0 1px 4px rgba(102, 126, 234, 0.3);
-}
-
-/* 收起按钮样式 */
-.nav-collapse {
-    border-bottom: 1px solid rgba(0, 0, 0, 0.08);
-}
-
-/* 分隔线样式 */
-.nav-divider {
-    height: 1px;
-    background: rgba(0, 0, 0, 0.08);
-    margin: 4px 0;
-}
-
-/* 快速导航条 - 收起状态的小圆圈按钮 */
-.quick-nav-toggle {
-    position: fixed;
-    right: 20px;
-    top: 80px;
-    z-index: 1000;
-    width: 40px;
-    height: 40px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-    color: white;
-    border-radius: 50%;
-    cursor: pointer;
-    box-shadow: 0 4px 12px rgba(102, 126, 234, 0.4);
-    transition: all 0.3s ease;
-}
-
-.quick-nav-toggle:hover {
-    transform: scale(1.1);
-    box-shadow: 0 6px 16px rgba(102, 126, 234, 0.5);
-}
-
-/* 移动端适配 */
-@media (max-width: 768px) {
-    .quick-nav {
-        right: 10px;
-        top: 70px;
-        padding: 6px 4px;
-        gap: 6px;
-    }
-
-    .nav-item {
-        width: 28px;
-        height: 28px;
-    }
-
-    .quick-nav-toggle {
-        right: 10px;
-        top: 70px;
-        width: 36px;
-        height: 36px;
-    }
-}
-
-/* 响应式设计 - 小屏幕隐藏导航条 */
-@media (max-width: 480px) {
-    .quick-nav {
-        display: none;
-    }
-
-    .quick-nav-toggle {
-        display: none;
-    }
-}
-
-
 .pane-header {
     flex-shrink: 0;
-    padding: 12px 16px;
-    background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
-    color: white;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    min-height: 50px;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    padding: 8px var(--sp3);
+    /* 与文件树一致：mc-i10n 的 panel-head（底色 + 细分割线） */
+    background: var(--bg-2);
+    color: var(--fg);
+    border-bottom: 1px solid var(--line);
 }
 
 .pane-title {
-    font-weight: 600;
-    font-size: 14px;
-    color: white;
+    overflow-wrap: anywhere;
+    font-weight: 650;
+    font-size: var(--fs-md);
+    color: var(--fg);
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--sp1);
 }
 
 .unsaved-indicator {
-    color: #fbbf24;
-    font-weight: bold;
-    font-size: 16px;
-    line-height: 1;
+    color: var(--amber);
+    font-size: 12px;
+    white-space: nowrap;
+    font-weight: 500;
 }
 
 .keyboard-shortcut {
     font-size: 12px;
-    opacity: 0.7;
-    margin-left: 4px;
-}
-
-/* 头部按钮样式统一 */
-.header-button {
-    background: rgba(255, 255, 255, 0.15);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    color: white;
-    transition: all 0.2s ease;
-}
-
-.header-button:hover {
-    background: rgba(255, 255, 255, 0.25);
-    border: 1px solid rgba(255, 255, 255, 0.3);
-    color: white;
-    transform: translateY(-1px);
-    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.2);
-}
-
-.header-button:active {
-    transform: translateY(0);
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+    color: inherit;
+    border-color: currentColor;
+    background: transparent;
+    margin-left: 8px;
 }
 
 .form-content {
     flex: 1;
     overflow: auto;
-    background: linear-gradient(145deg, #f8fafc 0%, #e2e8f0 100%);
+    background: var(--bg-2);
     /* 移动端滚动优化 */
     -webkit-overflow-scrolling: touch;
     /* 确保滚动容器在移动端有正确的高度 */
@@ -2273,28 +1718,18 @@ onUnmounted(() => {
 }
 
 .empty-state {
-    height: 100%;
+    min-height: 100%;
     display: flex;
     align-items: center;
     justify-content: center;
 }
 
 .form-wrapper {
-    padding: 24px;
+    max-width: 920px;
+    margin: auto;
+    padding: 20px clamp(14px, 4cqi, 36px);
 }
 
-.form-card {
-    margin-bottom: 20px;
-    background: rgba(255, 255, 255, 0.8);
-    backdrop-filter: blur(10px);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
-    transition: box-shadow 0.2s ease;
-}
-
-.form-card:hover {
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
-}
 
 
 /* JSON模态框样式 */
@@ -2307,9 +1742,9 @@ onUnmounted(() => {
 }
 
 .json-display-container {
-    border: 1px solid #e0e0e0;
+    border: 1px solid var(--line);
     border-radius: 8px;
-    background: #f8f9fa;
+    background: var(--bg-3);
     overflow: hidden;
 }
 
@@ -2329,291 +1764,56 @@ onUnmounted(() => {
     display: flex;
     justify-content: flex-end;
     padding-top: 12px;
-    border-top: 1px solid #e0e0e0;
+    border-top: 1px solid var(--line);
 }
 
-.copy-button {
-    background: #667eea;
-    border-color: #667eea;
+/* 同一编辑页用分隔线区分属性和共用区域。 */
+.shared-components > div:has(> .form-card) {
+    margin-top: 20px;
+    scroll-margin-top: 16px;
 }
-
-.copy-button:hover {
-    background: #5a67d8;
-    border-color: #5a67d8;
+.form-wrapper :deep(.form-card.n-card) {
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    border-radius: 0;
+    padding-bottom: 18px;
+    --n-padding-left: 0px !important;
+    --n-padding-bottom: 0px !important;
+    --n-padding-top: 0px !important;
 }
-
-/* 双面卡牌切换器样式 */
-.card-side-selector {
-    display: flex;
-    justify-content: center;
-    padding: 16px 0;
-    border-bottom: 1px solid rgba(102, 126, 234, 0.1);
-    background: rgba(255, 255, 255, 0.6);
-    border-radius: 12px;
-    margin-bottom: 20px;
-}
-
-/* 共享组件区域样式 */
-.shared-components {
-    margin-top: 24px;
-    padding-top: 24px;
-    border-top: 2px solid rgba(102, 126, 234, 0.2);
-    background: rgba(102, 126, 234, 0.03);
-    border-radius: 12px;
-    padding: 24px;
-}
-
-.card-side-selector :deep(.n-radio-group) {
-    background: rgba(102, 126, 234, 0.05);
-    border-radius: 8px;
-    padding: 4px;
-}
-
-.card-side-selector :deep(.n-radio-button) {
-    font-weight: 500;
-    transition: all 0.2s ease;
-}
-
-.card-side-selector :deep(.n-radio-button--checked) {
-    background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
-    color: white;
+.form-wrapper :deep(.form-card > .n-card-header) {
+    padding: 0 0 12px;
+    font-size: var(--fs-lg);
 }
 
 .form-actions {
-    margin-top: 32px;
-    padding: 20px;
-    background: rgba(255, 255, 255, 0.6);
-    border-radius: 12px;
-    border-top: 3px solid #667eea;
-}
-
-/* 欢迎指导界面样式 */
-.welcome-guide {
-    text-align: center;
-    padding: 80px 40px 60px 40px;
-    /* 增加顶部padding避免被标题栏挡住 */
-    max-width: 600px;
-    margin: 0 auto;
-    background: linear-gradient(135deg,
-            rgba(102, 126, 234, 0.05) 0%,
-            rgba(118, 75, 162, 0.05) 50%,
-            rgba(255, 255, 255, 0.8) 100%);
-    border-radius: 20px;
-    backdrop-filter: blur(10px);
-    border: 1px solid rgba(255, 255, 255, 0.3);
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
-    animation: fadeInUp 0.6s ease-out;
-}
-
-
-.welcome-title {
-    font-size: 2rem;
-    font-weight: 700;
-    color: #2d3748;
-    margin: 0 0 16px 0;
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    background-clip: text;
-}
-
-.welcome-subtitle {
-    font-size: 1.2rem;
-    color: #64748b;
-    margin: 0 0 40px 0;
-    font-weight: 400;
-    line-height: 1.6;
-}
-
-.guide-section {
-    background: rgba(255, 255, 255, 0.6);
-    border-radius: 16px;
-    padding: 32px 24px;
-    margin: 32px 0;
-    border: 1px solid rgba(255, 255, 255, 0.4);
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
-}
-
-.guide-title {
-    font-size: 1.4rem;
-    font-weight: 600;
-    color: #374151;
-    margin: 0 0 24px 0;
     display: flex;
-    align-items: center;
-    justify-content: center;
     gap: 8px;
+    flex-wrap: wrap;
+    padding: 10px 12px;
+    background: var(--bg-2);
+    border-top: 1px solid var(--line);
+}
+.form-pane { container-type: inline-size; }
+@container (max-width: 560px) {
+    .keyboard-shortcut { display: none; }
+    .form-actions { gap: 5px; padding: 8px; }
+    .form-actions :deep(.n-button) { padding-inline: 9px; font-size: 13px; }
 }
 
-.guide-title::before {
-    content: '💡';
-    font-size: 1.2em;
+.welcome-guide {
+    width: min(260px, 85%); text-align: center; display: grid; gap: 12px;
+    justify-items: center; padding: 26px 0;
 }
-
-.guide-steps {
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-    text-align: left;
-}
-
-.guide-step {
-    display: flex;
-    align-items: center;
-    /* 修改为垂直居中对齐 */
-    gap: 16px;
-    padding: 16px 20px;
-    background: linear-gradient(135deg,
-            rgba(255, 255, 255, 0.8) 0%,
-            rgba(248, 250, 252, 0.9) 100%);
-    border-radius: 12px;
-    border: 1px solid rgba(226, 232, 240, 0.6);
-    transition: all 0.3s ease;
-    position: relative;
-    overflow: hidden;
-}
-
-.guide-step::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 4px;
-    height: 100%;
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-    opacity: 0;
-    transition: opacity 0.3s ease;
-}
-
-.guide-step:hover {
-    transform: translateX(4px);
-    background: linear-gradient(135deg,
-            rgba(102, 126, 234, 0.08) 0%,
-            rgba(255, 255, 255, 0.9) 100%);
-    border-color: rgba(102, 126, 234, 0.3);
-    box-shadow: 0 6px 20px rgba(102, 126, 234, 0.15);
-}
-
-.guide-step:hover::before {
-    opacity: 1;
-}
-
-.step-icon {
-    font-size: 1.5rem;
-    width: 48px;
-    height: 48px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-    color: white;
-    border-radius: 12px;
-    flex-shrink: 0;
-    box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3);
-    transition: all 0.3s ease;
-}
-
-.guide-step:hover .step-icon {
-    transform: scale(1.1);
-    box-shadow: 0 6px 16px rgba(102, 126, 234, 0.4);
-}
-
-.step-content {
-    flex: 1;
-    min-width: 0;
-}
-
-.step-text {
-    font-size: 1rem;
-    color: #374151;
-    font-weight: 500;
-    line-height: 1.6;
-    margin: 0;
-}
-
-.welcome-footer {
-    margin-top: 40px;
-    padding-top: 32px;
-    border-top: 1px solid rgba(226, 232, 240, 0.6);
-}
-
-.encourage-text {
-    font-size: 1.1rem;
-    color: #667eea;
-    font-weight: 600;
-    margin: 0;
-    position: relative;
-}
-
-.encourage-text::before {
-    content: '✨';
-    margin-right: 8px;
-}
-
-.encourage-text::after {
-    content: '✨';
-    margin-left: 8px;
-}
-
-/* 动画效果 */
-@keyframes fadeInUp {
-    from {
-        opacity: 0;
-        transform: translateY(30px);
-    }
-
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
-}
-
-
-/* 响应式设计 */
-@media (max-width: 768px) {
-    .welcome-guide {
-        padding: 40px 24px;
-        margin: 20px;
-    }
-
-    .welcome-title {
-        font-size: 1.6rem;
-    }
-
-    .welcome-subtitle {
-        font-size: 1rem;
-    }
-
-    .guide-section {
-        padding: 24px 16px;
-        margin: 24px 0;
-    }
-
-    .guide-title {
-        font-size: 1.2rem;
-    }
-
-    .guide-step {
-        padding: 12px 16px;
-        gap: 12px;
-    }
-
-    .step-icon {
-        width: 40px;
-        height: 40px;
-        font-size: 1.2rem;
-    }
-
-    .step-text {
-        font-size: 0.9rem;
-    }
-}
+.welcome-guide .studio-mark { width: 68px; height: 68px; margin-bottom: 10px; }
+.welcome-guide h2 { font-size: 20px; }
+.welcome-guide p { color: var(--fg-3); margin: 0 0 12px; }
 
 @media (max-width: 480px) {
     .form-pane {
         min-width: 100%;
         width: 100%;
-        height: 100vh;
+        height: 100%;
         /* 确保移动端占满视口高度 */
         display: flex;
         flex-direction: column;
@@ -2656,51 +1856,5 @@ onUnmounted(() => {
         width: auto;
     }
 
-    .welcome-guide {
-        padding: 30px 16px;
-        margin: 10px;
-    }
-
-    .welcome-icon {
-        font-size: 3rem;
-        margin-bottom: 16px;
-    }
-
-    .welcome-title {
-        font-size: 1.4rem;
-    }
-
-    .guide-steps {
-        gap: 16px;
-    }
-
-    .guide-step {
-        padding: 10px 12px;
-        gap: 10px;
-    }
-
-    .step-icon {
-        width: 36px;
-        height: 36px;
-        font-size: 1.1rem;
-    }
-
-    /* 移动端操作按钮区域优化 */
-    .form-actions {
-        padding: 16px 12px;
-        margin-top: 24px;
-        flex-shrink: 0;
-        /* 防止操作按钮被压缩 */
-    }
-
-    .form-actions :deep(.n-space) {
-        flex-wrap: wrap;
-        gap: 8px !important;
-    }
-
-    .form-actions :deep(.n-button) {
-        flex: 1;
-        min-width: 0;
-    }
 }
 </style>

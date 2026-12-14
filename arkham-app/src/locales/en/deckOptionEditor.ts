@@ -1,6 +1,31 @@
 export default {
+  advancedFields: 'Remaining build fields',
+  textExactPlaceholder: 'Whole-string match, press Enter',
+  tagField: 'Tag',
+  tagPlaceholder: 'hh / hd / pa / se / fa',
+  deckSizeSelectPlaceholder: 'Offered values, press Enter',
+  baseLevel: 'Base level',
+  exclusiveGroup: 'Exclusive group',
+  exclusiveGroupPlaceholder: 'Only one option of the group may be used',
+  virtualField: 'Virtual row',
+  buildqlCheatsheet: 'Fields: text / trait / type / faction / level / permanent / myriad / slot; operators: = != ? !? == !== & | (); regex as /…/.',
+  buildqlImportCards: 'Import cards to verify',
+  buildqlCardsLoaded: '{n} cards loaded',
+  buildqlNotVerified: 'not verified',
+  buildqlNotHint: 'This is an exclusion (not): write a positive match — matching cards are forbidden, e.g. trait = /courage/. Using != turns it into a grant.',
+  buildqlAdd: 'Add',
+  buildqlRegex: 'Regex',
+  buildqlValuePlaceholder: 'Value, e.g. Look|Search or 3',
+  buildqlQuery: 'BuildQL query',
+  buildqlQueryPlaceholder: 'Advanced query, leave empty normally',
+  permanentPredicate: 'Permanent',
+  permanentAny: 'Any (permanent or not)',
+  errorMessage: 'Error message',
+  errorMessagePlaceholder: 'e.g. No permanent cards allowed.',
+  moveUp: 'Move up (exclusions must precede grants)',
+  moveDown: 'Move down',
   // Component title
-  title: '🎯 Deck Options Editor',
+  title: 'Deck options',
   currentOptions: 'Current Deck Options',
   addOption: 'Add Option',
   noOptions: 'No deck options available',
@@ -33,7 +58,11 @@ export default {
   // Text match
   textMatch: '📝 Text Match',
   textContains: 'Text contains',
-  addText: 'Add text',
+  regexHint: 'Matches card text by regex (both zh and en). … or ... acts as a wildcard.',
+  invalidRegex: 'Invalid regex — this condition will be ignored after export',
+  matchInclude: 'Include matches',
+  matchExclude: 'Exclude matches',
+  addText: 'Enter regex, e.g. Look|Search',
   textExact: 'Exact match',
   addExactText: 'Add exact text',
 
@@ -95,7 +124,7 @@ export default {
 
   // Deck building order instructions
   deckBuildingOrder: {
-    title: '⚠️ Deck Building Option Order Instructions',
+    title: 'How to order deckbuilding rules',
     description: 'In investigator deck building options, the order affects the card pool. Please set options in the correct order to ensure accurate card pool calculation.',
     exampleTitle: 'Example: Parallel Seeker',
     exampleDescription: 'The correct building order should be:',
@@ -166,7 +195,7 @@ export default {
   },
 
   // JSON preview
-  finalPreview: '📋 Final Configuration Preview',
+  finalPreview: 'Preview JSON',
   copyJson: 'Copy JSON',
   refresh: 'Refresh',
 

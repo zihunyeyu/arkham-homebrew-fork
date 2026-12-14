@@ -1,6 +1,17 @@
 <template>
     <n-card v-if="shouldShowTtsScript" :title="$t('ttsScriptEditor.title')" size="small" class="form-card tts-card">
-        <n-space vertical size="medium">
+        <template #header-extra>
+            <n-space align="center" size="small">
+                <!-- 收起时也能看到签名卡绑定了几张 -->
+                <n-text v-if="props.cardType === '调查员' && signatureConfig.length" depth="3" style="font-size: 12px;">
+                    {{ $t('ttsScriptEditor.investigator.signatureCardsLabel') }} {{ signatureConfig.length }}
+                </n-text>
+                <n-button text size="small" @click="ttsCollapsed = !ttsCollapsed">
+                    {{ ttsCollapsed ? $t('ttsScriptEditor.expand') : $t('ttsScriptEditor.collapse') }}
+                </n-button>
+            </n-space>
+        </template>
+        <n-space v-show="!ttsCollapsed" vertical size="medium">
             <!-- ID配置 - 所有卡牌类型都支持 -->
             <n-form-item :label="$t('ttsScriptEditor.scriptId.label')">
                 <n-space align="center">
@@ -602,6 +613,8 @@ const phaseButtonConfig = ref<PhaseButtonConfig>({
 });
 
 // 签名卡配置
+// TTS 设置默认收起（卡牌配置放前面，脚本细节按需展开）
+const ttsCollapsed = ref(true);
 const signatureConfig = ref<Array<{ path: string; name: string; count: number }>>([]);
 const showSignatureSelector = ref(false);
 
@@ -1653,11 +1666,6 @@ if (shouldShowTtsScript.value) {
 
 <style scoped>
 /* 样式部分 */
-.tts-card {
-    background: linear-gradient(135deg, rgba(74, 144, 226, 0.05) 0%, rgba(80, 200, 120, 0.05) 100%);
-    border: 2px solid rgba(74, 144, 226, 0.2);
-}
-
 .loc-readonly {
     display: flex;
     gap: 8px;
@@ -1724,7 +1732,7 @@ if (shouldShowTtsScript.value) {
 }
 
 .uses-config-row {
-    background: rgba(255, 255, 255, 0.7);
+    background: var(--bg-3);
     padding: 12px;
     border-radius: 6px;
     border: 1px solid rgba(0, 0, 0, 0.05);
@@ -1750,7 +1758,7 @@ if (shouldShowTtsScript.value) {
     position: absolute;
     top: 8px;
     right: 8px;
-    background: rgba(255, 255, 255, 0.95);
+    background: var(--bg-2);
     border-radius: 6px;
     padding: 6px;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
@@ -1761,7 +1769,7 @@ if (shouldShowTtsScript.value) {
 
 .phase-buttons-config {
     padding: 16px;
-    background: rgba(255, 255, 255, 0.5);
+    background: var(--bg-2);
     border-radius: 8px;
     border: 1px solid rgba(0, 0, 0, 0.1);
     margin-top: 8px;
@@ -1771,7 +1779,7 @@ if (shouldShowTtsScript.value) {
     width: 100%;
     box-sizing: border-box;
     padding: 14px;
-    background: rgba(255, 255, 255, 0.5);
+    background: var(--bg-2);
     border-radius: 8px;
     border: 1px solid rgba(0, 0, 0, 0.1);
 }
@@ -1805,7 +1813,7 @@ if (shouldShowTtsScript.value) {
 }
 
 .button-config-row {
-    background: rgba(255, 255, 255, 0.7);
+    background: var(--bg-3);
     padding: 12px;
     border-radius: 6px;
     border: 1px solid rgba(0, 0, 0, 0.05);
@@ -1826,14 +1834,14 @@ if (shouldShowTtsScript.value) {
 }
 
 .signature-item {
-    background: rgba(255, 255, 255, 0.7);
+    background: var(--bg-3);
     padding: 12px;
     border-radius: 6px;
     border: 1px solid rgba(0, 0, 0, 0.05);
 }
 
 .signature-item:hover {
-    background: rgba(255, 255, 255, 0.9);
+    background: var(--bg-2);
 }
 
 .signature-selector-header {
@@ -1857,7 +1865,7 @@ if (shouldShowTtsScript.value) {
         bottom: 8px;
         right: 8px;
         top: auto;
-        background: rgba(245, 245, 245, 0.95);
+        background: var(--bg-3);
         box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.15);
         backdrop-filter: blur(4px);
         min-width: auto;

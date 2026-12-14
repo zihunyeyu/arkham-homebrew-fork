@@ -7,6 +7,9 @@ export default {
     input: '输入{name}',
     addItem: '添加',
     viewFieldDescription: '查看字段说明',
+    selectCard: '选择卡牌',
+    clickToSelectCard: '点击「选择卡牌」挑选工作区中的卡牌',
+    clear: '清除',
     fieldDescription: '字段说明',
     help: '帮助',
     close: '关闭',
@@ -27,6 +30,8 @@ export default {
 
   // FormEditPanel 组件
   panel: {
+    expand: '展开',
+    collapse: '收起',
     close: '关闭',
     cardEditor: '卡牌编辑器',
     importJson: '导入JSON',
@@ -118,7 +123,7 @@ export default {
     save: '保存',
 
     // 快捷键
-    ctrlS: '(Ctrl+S)',
+    ctrlS: 'Ctrl+S',
 
     // 消息提示
     noFileSelected: '未选择文件',
@@ -174,6 +179,7 @@ export default {
 
   // 快速导航
   nav: {
+    jump: '跳转至编辑区域',
     cardType: '卡牌类型',
     properties: '卡牌属性',
     illustration: '插画布局',
@@ -317,7 +323,7 @@ export default {
   // 标签编辑
   tags: {
     title: '卡牌标签',
-    description: '为卡牌设置特殊属性标签，这些标签将在导出时保留',
+    description: '导出时保留所选标签',
     permanent: {
       label: '永久卡牌',
       name: '永久',

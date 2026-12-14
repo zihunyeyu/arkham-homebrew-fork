@@ -7,11 +7,12 @@
         :key="cls.value"
         class="class-button"
         :class="{ selected: isSelected(cls.value) }"
-        :style="getButtonStyle(cls.value, isSelected(cls.value))"
+        :aria-pressed="isSelected(cls.value)"
+        :style="{ '--class-color': cls.color }"
         type="button"
         @click="selectClass(cls.value)"
       >
-        <span class="class-emoji">{{ cls.emoji }}</span>
+        <span class="class-swatch" aria-hidden="true"></span>
         <span class="class-label">{{ cls.label }}</span>
       </button>
     </div>
@@ -27,7 +28,7 @@
             :key="i"
             class="subclass-slot"
             :class="{ filled: selectedSubclassAt(i - 1) }"
-            :style="getSlotStyle(i - 1)"
+            :style="{ '--class-color': classColors[currentSubclasses[i - 1]] }"
             @click="removeSubclassAt(i - 1)"
           >
             <span v-if="selectedSubclassAt(i - 1)" class="slot-content">
@@ -50,7 +51,8 @@
             selected: isSubclassSelected(cls.value),
             disabled: !isSubclassSelected(cls.value) && currentSubclasses.length >= maxSubclassCount
           }"
-          :style="getSubclassStyle(cls.value)"
+          :aria-pressed="isSubclassSelected(cls.value)"
+          :style="{ '--class-color': cls.color }"
           type="button"
           @click="toggleSubclass(cls.value)"
           :disabled="!isSubclassSelected(cls.value) && currentSubclasses.length >= maxSubclassCount"
@@ -71,7 +73,6 @@ const { t } = useI18n();
 interface ClassOption {
   value: string;
   label: string;
-  emoji: string;
   color: string;
 }
 
@@ -98,19 +99,15 @@ const classColors: Record<string, string> = {
   '多职阶': '#E5A53A'
 };
 
-const surfaceColor = '#FDFDFE';
-const neutralTextColor = '#1F2A44';
-const neutralBorder = '#D7DEE9';
-
 const mainClasses: ClassOption[] = [
-  { value: '守护者', label: t('cardEditor.classSelector.guardian'), emoji: '🛡️', color: classColors['守护者'] },
-  { value: '探求者', label: t('cardEditor.classSelector.seeker'), emoji: '🔍', color: classColors['探求者'] },
-  { value: '流浪者', label: t('cardEditor.classSelector.rogue'), emoji: '🚶', color: classColors['流浪者'] },
-  { value: '潜修者', label: t('cardEditor.classSelector.mystic'), emoji: '🧘', color: classColors['潜修者'] },
-  { value: '生存者', label: t('cardEditor.classSelector.survivor'), emoji: '🏕️', color: classColors['生存者'] },
-  { value: '中立', label: t('cardEditor.classSelector.neutral'), emoji: '⚪', color: classColors['中立'] },
-  { value: '弱点', label: t('cardEditor.classSelector.weakness'), emoji: '⚫', color: classColors['弱点'] },
-  { value: '多职阶', label: t('cardEditor.classSelector.multiclass'), emoji: '🌈', color: classColors['多职阶'] }
+  { value: '守护者', label: t('cardEditor.classSelector.guardian'), color: classColors['守护者'] },
+  { value: '探求者', label: t('cardEditor.classSelector.seeker'), color: classColors['探求者'] },
+  { value: '流浪者', label: t('cardEditor.classSelector.rogue'), color: classColors['流浪者'] },
+  { value: '潜修者', label: t('cardEditor.classSelector.mystic'), color: classColors['潜修者'] },
+  { value: '生存者', label: t('cardEditor.classSelector.survivor'), color: classColors['生存者'] },
+  { value: '中立', label: t('cardEditor.classSelector.neutral'), color: classColors['中立'] },
+  { value: '弱点', label: t('cardEditor.classSelector.weakness'), color: classColors['弱点'] },
+  { value: '多职阶', label: t('cardEditor.classSelector.multiclass'), color: classColors['多职阶'] }
 ];
 
 const availableSubclasses = computed(() => {
@@ -153,26 +150,6 @@ function removeSubclassAt(index: number): void {
   }
 }
 
-function getSlotStyle(index: number) {
-  const value = currentSubclasses.value[index];
-  if (!value) {
-    return {
-      backgroundColor: 'transparent',
-      borderColor: neutralBorder,
-      color: '#999'
-    };
-  }
-  const color = classColors[value] || '#666';
-  const blend = mixColor(surfaceColor, color, 0.32);
-  return {
-    background: `linear-gradient(135deg, ${blend} 0%, ${withAlpha(color, 0.24)} 35%, ${withAlpha(color, 0.8)} 100%)`,
-    borderColor: withAlpha(color, 0.5),
-    color: readableTextColor(color),
-    cursor: 'pointer',
-    boxShadow: `0 4px 12px ${withAlpha(color, 0.22)}, inset 0 1px 0 ${withAlpha('#FFFFFF', 0.6)}`
-  };
-}
-
 function selectClass(value: string) {
   emit('update:value', value);
   if (value !== '多职阶') {
@@ -196,118 +173,61 @@ function toggleSubclass(value: string) {
   emit('update:subclasses', current);
 }
 
-function getButtonStyle(value: string, selected: boolean) {
-  const color = classColors[value] || '#64748B';
-  const softAccent = mixColor(surfaceColor, color, 0.3);
-  const neutralTint = mixColor(surfaceColor, '#A8B3C8', 0.12);
-  if (selected) {
-    return {
-      background: `linear-gradient(135deg, ${softAccent} 0%, ${withAlpha(color, 0.18)} 40%, ${withAlpha(color, 0.85)} 100%)`,
-      borderColor: withAlpha(color, 0.45),
-      color: readableTextColor(color),
-      boxShadow: `0 6px 16px ${withAlpha(color, 0.24)}, inset 0 1px 0 ${withAlpha('#FFFFFF', 0.65)}`
-    };
-  }
-  return {
-    background: `linear-gradient(135deg, ${neutralTint} 0%, ${mixColor(surfaceColor, color, 0.12)} 100%)`,
-    borderColor: neutralBorder,
-    color: neutralTextColor,
-    boxShadow: `0 2px 6px rgba(31, 42, 68, 0.08)`
-  };
-}
-
-function getSubclassStyle(value: string) {
-  const color = classColors[value] || '#64748B';
-  const selected = isSubclassSelected(value);
-  const softAccent = mixColor(surfaceColor, color, 0.28);
-  if (selected) {
-    return {
-      background: `linear-gradient(135deg, ${softAccent} 0%, ${withAlpha(color, 0.18)} 40%, ${withAlpha(color, 0.8)} 100%)`,
-      borderColor: withAlpha(color, 0.45),
-      color: readableTextColor(color),
-      boxShadow: `0 6px 14px ${withAlpha(color, 0.22)}, inset 0 1px 0 ${withAlpha('#FFFFFF', 0.6)}`
-    };
-  }
-  return {
-    background: `linear-gradient(135deg, ${mixColor(surfaceColor, '#A8B3C8', 0.08)} 0%, ${mixColor(surfaceColor, color, 0.1)} 100%)`,
-    borderColor: neutralBorder,
-    color: neutralTextColor
-  };
-}
-
-function hexToRgb(hex: string) {
-  const clean = hex.replace('#', '');
-  const full = clean.length === 3 ? clean.split('').map(c => c + c).join('') : clean;
-  const r = parseInt(full.substring(0, 2), 16);
-  const g = parseInt(full.substring(2, 4), 16);
-  const b = parseInt(full.substring(4, 6), 16);
-  return { r, g, b };
-}
-
-function mixColor(base: string, color: string, ratio: number) {
-  const baseRgb = hexToRgb(base);
-  const accent = hexToRgb(color);
-  const clamp = (v: number) => Math.max(0, Math.min(255, v));
-  const r = clamp(Math.round(baseRgb.r * (1 - ratio) + accent.r * ratio));
-  const g = clamp(Math.round(baseRgb.g * (1 - ratio) + accent.g * ratio));
-  const b = clamp(Math.round(baseRgb.b * (1 - ratio) + accent.b * ratio));
-  return `rgb(${r}, ${g}, ${b})`;
-}
-
-function withAlpha(color: string, alpha: number) {
-  const { r, g, b } = hexToRgb(color);
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
-
-function readableTextColor(baseColor: string, fallback: string = neutralTextColor) {
-  const { r, g, b } = hexToRgb(baseColor);
-  const brightness = (r * 299 + g * 587 + b * 114) / 1000;
-  return brightness > 80 ? fallback : '#FFFFFF';
-}
 </script>
 
 <style scoped>
 .class-selector {
+  width: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
-.main-classes {
-  display: flex;
-  flex-wrap: wrap;
+.main-classes,
+.subclass-buttons {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 102px), 1fr));
   gap: 8px;
 }
 
-.class-button {
+.class-button,
+.subclass-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  padding: 6px 12px;
-  border: 2px solid;
-  border-radius: 6px;
+  padding: 6px;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.2s ease;
-  background: transparent;
-  /* Fixed width for consistent layout */
-  width: 120px;
-  flex-shrink: 0;
+  transition: background var(--dur), border-color var(--dur);
+  background: var(--bg-2);
+  color: var(--fg);
 }
 
-.class-button:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 2px 8px rgba(31, 42, 68, 0.12);
+.class-button:hover,
+.subclass-button:hover:not(:disabled) {
+  border-color: var(--blue);
 }
 
-.class-button.selected {
-  box-shadow: 0 3px 12px rgba(31, 42, 68, 0.18);
+.class-button.selected,
+.subclass-button.selected,
+.subclass-slot.filled {
+  border-color: color-mix(in srgb, var(--class-color) 72%, var(--fg));
+  background: color-mix(in srgb, var(--class-color) 17%, var(--bg-2));
+  color: var(--fg);
+  font-weight: 650;
 }
 
-.class-emoji {
-  font-size: 14px;
+.class-swatch {
+  width: 9px;
+  height: 9px;
+  background: var(--class-color);
+  border-radius: 50%;
+  margin-right: 3px;
 }
 
 .class-label {
@@ -316,10 +236,9 @@ function readableTextColor(baseColor: string, fallback: string = neutralTextColo
 
 .subclass-section {
   padding: 12px;
-  background: linear-gradient(135deg, #fdfdfe 0%, #f3f5fb 100%);
+  background: var(--bg-3);
   border-radius: 10px;
-  border: 1px solid #d7dee9;
-  box-shadow: 0 2px 8px rgba(31, 42, 68, 0.08);
+  border: 1px solid var(--line);
 }
 
 /* Subclass slots */
@@ -329,7 +248,7 @@ function readableTextColor(baseColor: string, fallback: string = neutralTextColo
 
 .subclass-slots-label {
   font-size: 12px;
-  color: #1f2a44;
+  color: var(--fg);
   margin-bottom: 8px;
 }
 
@@ -345,9 +264,9 @@ function readableTextColor(baseColor: string, fallback: string = neutralTextColo
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 2px dashed #d7dee9;
+  border: 2px dashed var(--line);
   border-radius: 8px;
-  background: linear-gradient(135deg, #f9fbff 0%, #eef1f8 100%);
+  background: var(--bg-2);
   font-size: 12px;
   transition: all 0.2s ease;
 }
@@ -375,47 +294,20 @@ function readableTextColor(baseColor: string, fallback: string = neutralTextColo
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.6);
+  background: var(--bg-3);
   font-size: 10px;
   font-weight: bold;
 }
 
 .slot-empty {
-  color: #ccc;
+  color: var(--fg-3);
   font-weight: bold;
 }
 
 .subclass-label {
   font-size: 12px;
-  color: #1f2a44;
+  color: var(--fg);
   margin-bottom: 8px;
-}
-
-.subclass-buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.subclass-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 6px 12px;
-  border: 2px solid;
-  border-radius: 4px;
-  font-size: 12px;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  background: transparent;
-  /* Fixed width for consistent layout */
-  width: 120px;
-  flex-shrink: 0;
-}
-
-.subclass-button:hover:not(:disabled) {
-  transform: translateY(-1px);
 }
 
 .subclass-button.disabled {
@@ -427,33 +319,6 @@ function readableTextColor(baseColor: string, fallback: string = neutralTextColo
   margin: 0;
 }
 
-/* Dark mode support */
-:global(.dark) .subclass-section {
-  background: #2a2a2a;
-  border-color: #444;
-  box-shadow: none;
-}
-
-:global(.dark) .class-button:not(.selected),
-:global(.dark) .subclass-button:not(.selected) {
-  border-color: #444;
-  color: #aaa;
-}
-
-:global(.dark) .subclass-slot {
-  border-color: #444;
-  background: #2f2f2f;
-}
-
-:global(.dark) .slot-empty {
-  color: #555;
-}
-
-:global(.dark) .subclass-slots-label,
-:global(.dark) .subclass-label {
-  color: #aaa;
-}
-
 /* Mobile responsive */
 @media (max-width: 768px) {
   .class-button {
@@ -461,9 +326,6 @@ function readableTextColor(baseColor: string, fallback: string = neutralTextColo
     font-size: 12px;
   }
 
-  .class-emoji {
-    font-size: 12px;
-  }
 
   .class-label {
     font-size: 11px;

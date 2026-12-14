@@ -1388,7 +1388,7 @@ onMounted(() => {
 
 .upload-section h4 {
   margin: 0 0 1rem 0;
-  color: #2c3e50;
+  color: var(--fg);
   font-size: 1rem;
   font-weight: 600;
 }
@@ -1404,7 +1404,7 @@ onMounted(() => {
 .steam-guide-list {
   margin: 0 0 1rem 1.25rem;
   padding: 0;
-  color: #3b4a5a;
+  color: var(--fg);
   line-height: 1.7;
 }
 
@@ -1419,7 +1419,7 @@ onMounted(() => {
   border: 1px solid #e6ebf2;
   border-radius: 12px;
   overflow: hidden;
-  background: #fbfdff;
+  background: var(--bg-3);
 }
 
 .steam-guide-image-card img {
@@ -1430,7 +1430,7 @@ onMounted(() => {
 .steam-guide-image-card figcaption {
   padding: 0.75rem 0.9rem;
   font-size: 0.875rem;
-  color: #5a6573;
+  color: var(--fg-2);
 }
 
 .quality-setting {
@@ -1451,9 +1451,9 @@ onMounted(() => {
 
 .item-preview {
   padding: 1rem;
-  background: #f8f9fa;
+  background: var(--bg-3);
   border-radius: 8px;
-  border: 1px solid #e9ecef;
+  border: 1px solid var(--line);
 }
 
 .preview-container {
@@ -1467,8 +1467,8 @@ onMounted(() => {
   height: 67.5px;
   border-radius: 8px;
   overflow: hidden;
-  background: white;
-  border: 1px solid #dee2e6;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1485,7 +1485,7 @@ onMounted(() => {
   flex-direction: column;
   align-items: center;
   gap: 0.5rem;
-  color: #6c757d;
+  color: var(--fg-2);
 }
 
 .card-preview {
@@ -1503,8 +1503,8 @@ onMounted(() => {
   height: 60px;
   border-radius: 8px;
   overflow: hidden;
-  background: white;
-  border: 1px solid #dee2e6;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1544,9 +1544,9 @@ onMounted(() => {
 
 .item-card {
   padding: 0.75rem;
-  background: white;
+  background: var(--bg-2);
   border-radius: 6px;
-  border: 1px solid #e9ecef;
+  border: 1px solid var(--line);
 }
 
 .item-info {
@@ -1571,8 +1571,8 @@ onMounted(() => {
   height: 40px;
   border-radius: 4px;
   overflow: hidden;
-  background: white;
-  border: 1px solid #dee2e6;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1590,7 +1590,7 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   height: 100%;
-  color: #6c757d;
+  color: var(--fg-2);
 }
 
 .encounter-info {
@@ -1600,7 +1600,7 @@ onMounted(() => {
 
 .encounter-name {
   font-weight: 500;
-  color: #2c3e50;
+  color: var(--fg);
   font-size: 0.9rem;
   margin-bottom: 0.25rem;
 }
@@ -1616,10 +1616,10 @@ onMounted(() => {
 }
 
 .log-container {
-  border: 1px solid #e9ecef;
+  border: 1px solid var(--line);
   border-radius: 6px;
   padding: 0.75rem;
-  background: #f8f9fa;
+  background: var(--bg-3);
 }
 
 .log-item {

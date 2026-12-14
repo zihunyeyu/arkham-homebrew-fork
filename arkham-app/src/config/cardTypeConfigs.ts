@@ -1,3 +1,5 @@
+import { addSignatureFields } from './signatureFields';
+
 export interface FieldOption {
   label: string;
   value: string | number | null;
@@ -13,7 +15,7 @@ export interface ShowCondition {
 export interface FormField {
   key: string;
   name: string;
-  type: 'text' | 'textarea' | 'number' | 'select' | 'multi-select' | 'string-array' | 'image' | 'encounter-group-select' | 'class-selector' | 'slot-selector' | 'stat-badge' | 'cost-coin' | 'level-ring'; // 添加新类型
+  type: 'text' | 'textarea' | 'number' | 'select' | 'multi-select' | 'string-array' | 'image' | 'encounter-group-select' | 'class-selector' | 'slot-selector' | 'stat-badge' | 'cost-coin' | 'level-ring' | 'card-select' // 添加新类型
   layout?: 'full' | 'half' | 'third' | 'quarter';
   min?: number;
   max?: number;
@@ -126,6 +128,13 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
     field_type_display: '📦 支援卡',
     card_category: 'player',
     fields: [
+      {
+        key: 'build_code',
+        name: '🔑 卡牌编号（导出时自动生成）',
+        type: 'text',
+        layout: 'half',
+        helpText: 'arkham.build/ArkhamHorror 卡牌 code（:slug:NNN），导出时自动生成，可手动修改'
+      },
       {
         key: 'name',
         name: '📝 卡名',
@@ -270,6 +279,13 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
     card_category: 'player',
     fields: [
       {
+        key: 'build_code',
+        name: '🔑 卡牌编号（导出时自动生成）',
+        type: 'text',
+        layout: 'half',
+        helpText: 'arkham.build/ArkhamHorror 卡牌 code（:slug:NNN），导出时自动生成，可手动修改'
+      },
+      {
         key: 'name',
         name: '📝 卡名',
         type: 'text',
@@ -371,6 +387,13 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
     card_category: 'player',
     fields: [
       {
+        key: 'build_code',
+        name: '🔑 卡牌编号（导出时自动生成）',
+        type: 'text',
+        layout: 'half',
+        helpText: 'arkham.build/ArkhamHorror 卡牌 code（:slug:NNN），导出时自动生成，可手动修改'
+      },
+      {
         key: 'name',
         name: '📝 卡名',
         type: 'text',
@@ -465,10 +488,17 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
     card_category: 'player',
     fields: [
       {
+        key: 'build_code',
+        name: '🔑 卡牌编号（导出时自动生成）',
+        type: 'text',
+        layout: 'half',
+        helpText: 'arkham.build/ArkhamHorror 卡牌 code（:slug:NNN），导出时自动生成，可手动修改'
+      },
+      {
         key: 'subtype',
         name: '⚙️ 副类型',
         type: 'select',
-        layout: 'full',
+        layout: 'half',
         defaultValue: '默认',
         options: [
           { label: '📛 默认', value: '默认' },
@@ -551,6 +581,13 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
         layout: 'full'
       },
       {
+        key: 'duplicate_of',
+        name: '♻️ 相同卡（duplicate_of）',
+        type: 'card-select',
+        layout: 'full',
+        helpText: '相同调查员/重印时填写原卡文件路径（如 调查员/八幡海鈴-普通.card）；导出为 duplicate_of'
+      },
+      {
         key: 'body',
         name: '📄 卡牌效果',
         type: 'body-editor',
@@ -577,6 +614,13 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
     field_type_display: '🧩 调查员小卡',
     card_category: 'player',
     fields: [
+      {
+        key: 'build_code',
+        name: '🔑 卡牌编号（导出时自动生成）',
+        type: 'text',
+        layout: 'half',
+        helpText: 'arkham.build/ArkhamHorror 卡牌 code（:slug:NNN），导出时自动生成，可手动修改'
+      },
       {
         key: 'is_back',
         name: '📃 正面背面',
@@ -634,10 +678,17 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
     card_category: 'player',
     fields: [
       {
+        key: 'build_code',
+        name: '🔑 卡牌编号（导出时自动生成）',
+        type: 'text',
+        layout: 'half',
+        helpText: 'arkham.build/ArkhamHorror 卡牌 code（:slug:NNN），导出时自动生成，可手动修改'
+      },
+      {
         key: 'subtype',
         name: '⚙️ 副类型',
         type: 'select',
-        layout: 'full',
+        layout: 'half',
         defaultValue: '默认',
         options: [
           { label: '📛 默认', value: '默认' },
@@ -664,6 +715,22 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
         layout: 'full'
       },
       {
+        key: 'card_limit.default',
+        name: '📚 携带上限（非多重）',
+        type: 'number',
+        layout: 'quarter',
+        min: 1,
+        max: 9
+      },
+      {
+        key: 'card_limit.myriad',
+        name: '📚 携带上限（多重）',
+        type: 'number',
+        layout: 'quarter',
+        min: 1,
+        max: 9
+      },
+      {
         key: 'card_back.size',
         name: '🔢 卡牌张数',
         type: 'number',
@@ -674,25 +741,25 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
       {
         key: 'card_back.option',
         name: '🎯 牌库构建选项',
-        type: 'textarea',
+        type: 'body-editor',
         layout: 'full'
       },
       {
         key: 'card_back.requirement',
         name: '📋 牌库构建需求',
-        type: 'textarea',
+        type: 'body-editor',
         layout: 'full'
       },
       {
         key: 'card_back.other',
         name: '⚙️ 其他构筑需求',
-        type: 'textarea',
+        type: 'body-editor',
         layout: 'full'
       },
       {
         key: 'card_back.story',
         name: '📖 故事文本',
-        type: 'textarea',
+        type: 'body-editor',
         layout: 'full'
       },
       {
@@ -709,6 +776,13 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
     field_type_display: '🎨 定制卡',
     card_category: 'player',
     fields: [
+      {
+        key: 'build_code',
+        name: '🔑 卡牌编号（导出时自动生成）',
+        type: 'text',
+        layout: 'half',
+        helpText: 'arkham.build/ArkhamHorror 卡牌 code（:slug:NNN），导出时自动生成，可手动修改'
+      },
       {
         key: 'name',
         name: '📝 卡名',
@@ -730,6 +804,13 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
     field_type_display: '📖 故事卡',
     card_category: 'encounter',
     fields: [
+      {
+        key: 'build_code',
+        name: '🔑 卡牌编号（导出时自动生成）',
+        type: 'text',
+        layout: 'half',
+        helpText: 'arkham.build/ArkhamHorror 卡牌 code（:slug:NNN），导出时自动生成，可手动修改'
+      },
       {
         key: 'name',
         name: '📝 卡名',
@@ -770,6 +851,13 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
     field_type_display: '🎭 诡计卡',
     card_category: 'encounter',
     fields: [
+      {
+        key: 'build_code',
+        name: '🔑 卡牌编号（导出时自动生成）',
+        type: 'text',
+        layout: 'half',
+        helpText: 'arkham.build/ArkhamHorror 卡牌 code（:slug:NNN），导出时自动生成，可手动修改'
+      },
       {
         key: 'name',
         name: '📝 卡名',
@@ -855,6 +943,13 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
     field_type_display: '👹 敌人卡',
     card_category: 'encounter',
     fields: [
+      {
+        key: 'build_code',
+        name: '🔑 卡牌编号（导出时自动生成）',
+        type: 'text',
+        layout: 'half',
+        helpText: 'arkham.build/ArkhamHorror 卡牌 code（:slug:NNN），导出时自动生成，可手动修改'
+      },
       {
         key: 'name',
         name: '📝 卡名',
@@ -987,6 +1082,13 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
     field_type_display: '📍 地点卡',
     card_category: 'encounter',
     fields: [
+      {
+        key: 'build_code',
+        name: '🔑 卡牌编号（导出时自动生成）',
+        type: 'text',
+        layout: 'half',
+        helpText: 'arkham.build/ArkhamHorror 卡牌 code（:slug:NNN），导出时自动生成，可手动修改'
+      },
       {
         key: 'name',
         name: '📝 卡名',
@@ -1123,6 +1225,13 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
     card_category: 'encounter',
     fields: [
       {
+        key: 'build_code',
+        name: '🔑 卡牌编号（导出时自动生成）',
+        type: 'text',
+        layout: 'half',
+        helpText: 'arkham.build/ArkhamHorror 卡牌 code（:slug:NNN），导出时自动生成，可手动修改'
+      },
+      {
         key: 'name',
         name: '📝 卡名',
         type: 'text',
@@ -1217,6 +1326,13 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
     card_category: 'encounter',
     fields: [
       {
+        key: 'build_code',
+        name: '🔑 卡牌编号（导出时自动生成）',
+        type: 'text',
+        layout: 'half',
+        helpText: 'arkham.build/ArkhamHorror 卡牌 code（:slug:NNN），导出时自动生成，可手动修改'
+      },
+      {
         key: 'name',
         name: '📝 卡名',
         type: 'text',
@@ -1256,6 +1372,13 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
     field_type_display: '🎬 场景卡',
     card_category: 'encounter',
     fields: [
+      {
+        key: 'build_code',
+        name: '🔑 卡牌编号（导出时自动生成）',
+        type: 'text',
+        layout: 'half',
+        helpText: 'arkham.build/ArkhamHorror 卡牌 code（:slug:NNN），导出时自动生成，可手动修改'
+      },
       {
         key: 'name',
         name: '📝 卡名',
@@ -1351,6 +1474,13 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
     card_category: 'encounter',
     fields: [
       {
+        key: 'build_code',
+        name: '🔑 卡牌编号（导出时自动生成）',
+        type: 'text',
+        layout: 'half',
+        helpText: 'arkham.build/ArkhamHorror 卡牌 code（:slug:NNN），导出时自动生成，可手动修改'
+      },
+      {
         key: 'name',
         name: '📝 卡名',
         type: 'text',
@@ -1390,6 +1520,13 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
     field_type_display: '📋 冒险参考卡',
     card_category: 'encounter',
     fields: [
+      {
+        key: 'build_code',
+        name: '🔑 卡牌编号（导出时自动生成）',
+        type: 'text',
+        layout: 'half',
+        helpText: 'arkham.build/ArkhamHorror 卡牌 code（:slug:NNN），导出时自动生成，可手动修改'
+      },
       {
         key: 'name',
         name: '📝 卡名',
@@ -1531,6 +1668,13 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
     card_category: 'encounter',
     fields: [
       {
+        key: 'build_code',
+        name: '🔑 卡牌编号（导出时自动生成）',
+        type: 'text',
+        layout: 'half',
+        helpText: 'arkham.build/ArkhamHorror 卡牌 code（:slug:NNN），导出时自动生成，可手动修改'
+      },
+      {
         key: 'name',
         name: '📝 标题',
         type: 'text',
@@ -1554,6 +1698,8 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
     ]
   },
 };
+
+addSignatureFields(cardTypeConfigs, 'zh');
 
 // 定义非官方模版的映射关系
 const unofficialTemplates: Record<string, { source: string; displayName: string }> = {
@@ -1637,8 +1783,8 @@ export const cardTypeOptions = [
 ];
 
 // 获取卡牌类型对应的默认背面配置
-export const getDefaultBackType = (frontType: string): { type: string; is_back?: boolean } | null => {
-  const playerCardTypes = ['支援卡', '事件卡', '技能卡'];
+export const getDefaultBackType = (frontType: string): { type: string; is_back?: boolean; location_type?: string } | null => {
+  const playerCardTypes = ['支援卡', '事件卡', '技能卡', '大画-支援卡', '大画-事件卡', '大画-技能卡'];
   const encounterCardTypes = ['故事卡', '诡计卡', '敌人卡'];
 
   if (playerCardTypes.includes(frontType)) {
@@ -1665,6 +1811,10 @@ export const getDefaultBackType = (frontType: string): { type: string; is_back?:
     return { type: '调查员小卡', is_back: true };
   }
 
+  if (frontType === '规则小卡') return { type: frontType, is_back: true };
+  if (frontType === '密谋卡-大画' || frontType === '场景卡-大画') {
+    return { type: frontType.slice(0, 3), is_back: true };
+  }
   if (frontType === '密谋卡') {
     return { type: '密谋卡', is_back: true };
   }

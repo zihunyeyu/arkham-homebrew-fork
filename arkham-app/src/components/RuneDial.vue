@@ -97,8 +97,8 @@ const dialConfig = computed(() => {
                 { val: 1, txt: '1' }, { val: 2, txt: '2' }, { val: 3, txt: '3' },
                 { val: 4, txt: '4' }, { val: 5, txt: '5' }, { val: 6, txt: '6' },
                 { val: 7, txt: '7' }, { val: 8, txt: '8' }, { val: 9, txt: '9' },
-                { val: -1, txt: '➖', type: 'special' }, // 无 (-1)
-                { val: -2, txt: '♾️', type: 'special' }, // 无限 (-2)
+                { val: -1, txt: '−', type: 'special' }, // 无 (-1)
+                { val: -2, txt: '∞', type: 'special' }, // 无限 (-2)
                 { val: 'edit', txt: '✎', type: 'edit' }
             ];
             break;
@@ -110,7 +110,7 @@ const dialConfig = computed(() => {
                 { val: 4, txt: '4' }, { val: 5, txt: '5' }, { val: 6, txt: '6' },
                 { val: 7, txt: '7' }, { val: 8, txt: '8' }, { val: 9, txt: '9' },
                 { val: 0, txt: '0' },
-                { val: -1, txt: '➖', type: 'special' }, // 无 (-1)
+                { val: -1, txt: '−', type: 'special' }, // 无 (-1)
                 { val: -2, txt: 'X', type: 'special' }, // X (-2)
                 { val: 'edit', txt: '✎', type: 'edit' }
             ];
@@ -122,7 +122,7 @@ const dialConfig = computed(() => {
                 { val: 1, txt: '1' }, { val: 2, txt: '2' }, { val: 3, txt: '3' },
                 { val: 4, txt: '4' }, { val: 5, txt: '5' },
                 { val: 0, txt: '0' },
-                { val: -1, txt: '➖', type: 'special' }, // 无 (-1)
+                { val: -1, txt: '−', type: 'special' }, // 无 (-1)
                 { val: -2, txt: '🧩', type: 'special' }  // 定制 (-2)
             ];
             break;
@@ -132,12 +132,12 @@ const dialConfig = computed(() => {
 
 const displayValue = computed(() => {
     if (props.value === -1) {
-        return '➖';
+        return '−';
     }
     if (props.value === -2) {
         if (props.theme === 'cost') return 'X';
         if (props.theme === 'level') return '🧩';
-        return '♾️';
+        return '∞';
     }
     return props.value;
 });
@@ -261,10 +261,10 @@ onUnmounted(() => {
 
 <style scoped>
 /* --- 主题定义 --- */
-.theme-health { --theme-color: #d12a2a; --theme-sub-color: #ffcccc; --theme-bg: #fff0f0; }
-.theme-sanity { --theme-color: #2b5f8f; --theme-sub-color: #cceeff; --theme-bg: #f0f8ff; }
-.theme-level  { --theme-color: #d4af37; --theme-sub-color: #faeeb7; --theme-bg: #fffdf0; }
-.theme-cost   { --theme-color: #4e7a27; --theme-sub-color: #d4eeb7; --theme-bg: #f2fff0; }
+.theme-health { --theme-color: var(--red);   --theme-bg: var(--red-bg); }
+.theme-sanity { --theme-color: var(--blue);  --theme-bg: var(--blue-bg); }
+.theme-level  { --theme-color: var(--amber); --theme-bg: var(--amber-bg); }
+.theme-cost   { --theme-color: var(--green); --theme-bg: var(--green-bg); }
 
 .rune-dial-wrapper {
     position: relative;
@@ -301,10 +301,9 @@ onUnmounted(() => {
     width: 220px; 
     height: 220px;
     opacity: 1;
-    background: #ffffff;
-    border-width: 1px;
-    border-color: rgba(0,0,0,0.1);
-    box-shadow: 0 8px 30px rgba(0,0,0,0.15);
+    background: var(--bg-2);
+    border-color: var(--line-2);
+    box-shadow: var(--shadow);
 }
 
 /* 2. 核心显示 */
@@ -320,12 +319,12 @@ onUnmounted(() => {
     align-items: center;
     cursor: pointer;
     position: relative;
-    transition: all 0.2s ease;
+    transition: transform var(--dur), box-shadow var(--dur);
     box-shadow: 0 2px 6px rgba(0,0,0,0.1);
 }
 
 .rune-dial-wrapper.active .dial-core {
-    background: #fff;
+    background: var(--bg-2);
     box-shadow: 0 4px 12px rgba(0,0,0,0.15);
     transform: scale(1.1);
 }
@@ -373,22 +372,21 @@ onUnmounted(() => {
     line-height: 36px;
     text-align: center;
     border-radius: 50%;
-    background: #fff; 
+    background: var(--bg-2);
     color: var(--theme-color);
-    border: 1px solid var(--theme-sub-color);
+    border: 1px solid var(--theme-color);
     font-weight: 600;
     font-size: 16px;
     cursor: pointer;
-    transition: 0.2s;
+    transition: transform var(--dur);
     box-shadow: 0 2px 4px rgba(0,0,0,0.05);
 }
 
 .rune-item:hover {
     background: var(--theme-color);
-    color: #fff;
-    border-color: var(--theme-color);
+    color: var(--bg-2);
     transform: scale(1.15);
-    box-shadow: 0 4px 8px rgba(var(--theme-color), 0.3);
+    box-shadow: var(--shadow);
     z-index: 10;
 }
 

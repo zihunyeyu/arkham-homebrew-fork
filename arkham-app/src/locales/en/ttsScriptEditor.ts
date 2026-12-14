@@ -1,6 +1,8 @@
 export default {
+  expand: 'Expand',
+  collapse: 'Collapse',
   // Card Title
-  title: '📢 TTS Script',
+  title: 'TTS Script',
 
   // Script ID Section
   scriptId: {
@@ -51,7 +53,7 @@ export default {
       colorPlaceholder: 'Select Color',
       addBtn: '➕ Add Button',
     },
-    signatureCardsLabel: '🃏 Signature Cards',
+    signatureCardsLabel: 'Signature Cards',
     addSignatureCard: '➕ Add Signature Card',
     selectSignatureCards: 'Select Signature Cards',
   },

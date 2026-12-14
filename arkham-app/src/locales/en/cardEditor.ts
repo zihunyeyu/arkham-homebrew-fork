@@ -7,6 +7,9 @@ export default {
     input: 'Enter {name}',
     addItem: 'Add',
     viewFieldDescription: 'View field description',
+    selectCard: 'Select card',
+    clickToSelectCard: 'Click “Select card” to pick a card from the workspace',
+    clear: 'Clear',
     fieldDescription: 'Field Description',
     help: 'Help',
     close: 'Close',
@@ -27,6 +30,8 @@ export default {
 
   // FormEditPanel component
   panel: {
+    expand: 'Expand',
+    collapse: 'Collapse',
     close:'close',
     cardEditor: 'Card Editor',
     importJson: 'Import JSON',
@@ -118,7 +123,7 @@ export default {
     save: 'Save',
 
     // Shortcuts
-    ctrlS: '(Ctrl+S)',
+    ctrlS: 'Ctrl+S',
 
     // Message prompts
     noFileSelected: 'No file selected',
@@ -169,6 +174,7 @@ export default {
 
   // Quick Navigation
   nav: {
+    jump: 'Jump to section',
     cardType: 'Card Type',
     properties: 'Properties',
     illustration: 'Illustration',
@@ -293,7 +299,7 @@ export default {
   // Tags Editor
   tags: {
     title: 'Card Tags',
-    description: 'Set special attribute tags for cards, these tags will be retained during export',
+    description: 'Included in exports',
     permanent: {
       label: 'Permanent Card',
       name: 'Permanent',

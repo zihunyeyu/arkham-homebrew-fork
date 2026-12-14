@@ -3,11 +3,13 @@
     <button
       v-for="slot in slots"
       :key="slot.value"
+      type="button"
       class="slot-button"
+      :aria-pressed="value === slot.value"
       :class="{ selected: value === slot.value }"
       @click="selectSlot(slot.value)"
     >
-      <span class="slot-emoji">{{ slot.emoji }}</span>
+      <span class="slot-emoji" aria-hidden="true">{{ slot.emoji }}</span>
       <span class="slot-label">{{ slot.label }}</span>
     </button>
   </div>
@@ -65,58 +67,33 @@ function selectSlot(value: string) {
   align-items: center;
   gap: 4px;
   padding: 6px 12px;
-  border: 1px solid #d7dee9;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  background: linear-gradient(135deg, #f9fafc 0%, #eef1f8 100%);
-  color: #1f2a44;
-  box-shadow: 0 2px 6px rgba(31, 42, 68, 0.08);
-  /* Fixed width for consistent layout */
   width: 120px;
   flex-shrink: 0;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r);
+  background: var(--bg-3);
+  color: var(--fg);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--dur), border-color var(--dur);
 }
 
-.slot-button:hover {
-  border-color: rgba(210, 173, 116, 0.55);
-  background: linear-gradient(135deg, #fdfdfe 0%, #f1f4fb 100%);
-  transform: translateY(-1px);
+.slot-button:hover,
+.slot-button:focus-visible {
+  background: var(--bg-4);
+  border-color: var(--blue);
 }
 
 .slot-button.selected {
-  border-color: rgba(210, 173, 116, 0.55);
-  background: linear-gradient(135deg, #fff5dc 0%, #ffe7bb 100%);
-  color: #2f2415;
-  box-shadow: 0 3px 10px rgba(234, 194, 135, 0.28);
+  background: var(--blue-bg);
+  border-color: var(--blue);
+  color: var(--blue);
+  font-weight: 650;
 }
 
 .slot-emoji {
   font-size: 14px;
-}
-
-.slot-label {
-  font-size: 12px;
-}
-
-/* Dark mode support */
-:global(.dark) .slot-button {
-  border-color: #444;
-  color: #aaa;
-  background: #2a2a2a;
-  box-shadow: none;
-}
-
-:global(.dark) .slot-button:hover {
-  border-color: #666;
-  background: #3a3a3a;
-}
-
-:global(.dark) .slot-button.selected {
-  border-color: #f2c06f;
-  background: #3d2c00;
-  color: #ffd54f;
 }
 
 /* Mobile responsive */
@@ -128,10 +105,6 @@ function selectSlot(value: string) {
 
   .slot-emoji {
     font-size: 12px;
-  }
-
-  .slot-label {
-    font-size: 11px;
   }
 }
 </style>

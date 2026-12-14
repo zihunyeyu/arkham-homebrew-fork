@@ -20,9 +20,10 @@ export class CardService {
      * @returns base64编码的图片数据
      * @throws {ApiError} 当生成失败时抛出错误
      */
-    public static async generateCard(cardData: CardData): Promise<any> {
+    public static async generateCard(cardData: CardData, thumbnail = false): Promise<any> {
         try {
             const requestData: GenerateCardRequest = {
+                ...(thumbnail ? { thumbnail } : {}),
                 json_data: cardData
             };
 

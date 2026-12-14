@@ -1,15 +1,14 @@
 <template>
   <!-- 文本输入 -->
-  <n-form-item v-if="field.type === 'text'" :path="field.key">
+  <n-form-item :show-feedback="false" v-if="field.type === 'text'" :path="field.key">
     <template #label>
       <div class="field-label">
-        <span>{{ field.name }}</span>
-        <n-button v-if="field.helpText" size="tiny" @click="showHelpModal = true" class="help-button"
-          :title="$t('cardEditor.field.viewFieldDescription')">
+        <span>{{ getCleanFieldName(field.name) }}</span>
+        <n-button v-if="field.helpText" text @click="showHelpModal = true" class="help-button"
+          :aria-label="$t('cardEditor.field.viewFieldDescription')" :title="$t('cardEditor.field.viewFieldDescription')">
           <template #icon>
             <n-icon :component="HelpCircleOutline" size="14" />
           </template>
-          {{ $t('cardEditor.field.help') }}
         </n-button>
       </div>
     </template>
@@ -18,16 +17,15 @@
   </n-form-item>
 
   <!-- 长文本输入 -->
-  <n-form-item v-else-if="field.type === 'textarea'" :path="field.key">
+  <n-form-item :show-feedback="false" v-else-if="field.type === 'textarea'" :path="field.key">
     <template #label>
       <div class="field-label">
-        <span>{{ field.name }}</span>
-        <n-button v-if="field.helpText" size="tiny" @click="showHelpModal = true" class="help-button"
-          :title="$t('cardEditor.field.viewFieldDescription')">
+        <span>{{ getCleanFieldName(field.name) }}</span>
+        <n-button v-if="field.helpText" text @click="showHelpModal = true" class="help-button"
+          :aria-label="$t('cardEditor.field.viewFieldDescription')" :title="$t('cardEditor.field.viewFieldDescription')">
           <template #icon>
             <n-icon :component="HelpCircleOutline" size="14" />
           </template>
-          {{ $t('cardEditor.field.help') }}
         </n-button>
       </div>
     </template>
@@ -37,16 +35,15 @@
   </n-form-item>
 
   <!-- 卡牌效果富文本编辑器 -->
-  <n-form-item v-else-if="field.type === 'body-editor'" :path="field.key">
+  <n-form-item :show-feedback="false" v-else-if="field.type === 'body-editor'" :path="field.key">
     <template #label>
       <div class="field-label">
-        <span>{{ field.name }}</span>
-        <n-button v-if="field.helpText" size="tiny" @click="showHelpModal = true" class="help-button"
-          :title="$t('cardEditor.field.viewFieldDescription')">
+        <span>{{ getCleanFieldName(field.name) }}</span>
+        <n-button v-if="field.helpText" text @click="showHelpModal = true" class="help-button"
+          :aria-label="$t('cardEditor.field.viewFieldDescription')" :title="$t('cardEditor.field.viewFieldDescription')">
           <template #icon>
             <n-icon :component="HelpCircleOutline" size="14" />
           </template>
-          {{ $t('cardEditor.field.help') }}
         </n-button>
       </div>
     </template>
@@ -58,16 +55,15 @@
   </n-form-item>
 
   <!-- 数字输入 -->
-  <n-form-item v-else-if="field.type === 'number'" :path="field.key">
+  <n-form-item :show-feedback="false" v-else-if="field.type === 'number'" :path="field.key">
     <template #label>
       <div class="field-label">
-        <span>{{ field.name }}</span>
-        <n-button v-if="field.helpText" size="tiny" @click="showHelpModal = true" class="help-button"
-          :title="$t('cardEditor.field.viewFieldDescription')">
+        <span>{{ getCleanFieldName(field.name) }}</span>
+        <n-button v-if="field.helpText" text @click="showHelpModal = true" class="help-button"
+          :aria-label="$t('cardEditor.field.viewFieldDescription')" :title="$t('cardEditor.field.viewFieldDescription')">
           <template #icon>
             <n-icon :component="HelpCircleOutline" size="14" />
           </template>
-          {{ $t('cardEditor.field.help') }}
         </n-button>
       </div>
     </template>
@@ -76,16 +72,15 @@
   </n-form-item>
 
   <!-- 地点图标：下拉单选（带SVG图标） -->
-  <n-form-item v-else-if="field.type === 'select' && field.key === 'location_icon'" :path="field.key">
+  <n-form-item :show-feedback="false" v-else-if="field.type === 'select' && field.key === 'location_icon'" :path="field.key">
     <template #label>
       <div class="field-label">
-        <span>{{ field.name }}</span>
-        <n-button v-if="field.helpText" size="tiny" @click="showHelpModal = true" class="help-button"
-          :title="$t('cardEditor.field.viewFieldDescription')">
+        <span>{{ getCleanFieldName(field.name) }}</span>
+        <n-button v-if="field.helpText" text @click="showHelpModal = true" class="help-button"
+          :aria-label="$t('cardEditor.field.viewFieldDescription')" :title="$t('cardEditor.field.viewFieldDescription')">
           <template #icon>
             <n-icon :component="HelpCircleOutline" size="14" />
           </template>
-          {{ $t('cardEditor.field.help') }}
         </n-button>
       </div>
     </template>
@@ -96,16 +91,15 @@
   </n-form-item>
 
   <!-- 其他下拉单选 -->
-  <n-form-item v-else-if="field.type === 'select'" :path="field.key">
+  <n-form-item :show-feedback="false" v-else-if="field.type === 'select'" :path="field.key">
     <template #label>
       <div class="field-label">
-        <span>{{ field.name }}</span>
-        <n-button v-if="field.helpText" size="tiny" @click="showHelpModal = true" class="help-button"
-          :title="$t('cardEditor.field.viewFieldDescription')">
+        <span>{{ getCleanFieldName(field.name) }}</span>
+        <n-button v-if="field.helpText" text @click="showHelpModal = true" class="help-button"
+          :aria-label="$t('cardEditor.field.viewFieldDescription')" :title="$t('cardEditor.field.viewFieldDescription')">
           <template #icon>
             <n-icon :component="HelpCircleOutline" size="14" />
           </template>
-          {{ $t('cardEditor.field.help') }}
         </n-button>
       </div>
     </template>
@@ -115,16 +109,15 @@
   </n-form-item>
 
   <!-- 多选数组 -->
-  <n-form-item v-else-if="field.type === 'multi-select'" :path="field.key">
+  <n-form-item :show-feedback="false" v-else-if="field.type === 'multi-select'" :path="field.key">
     <template #label>
       <div class="field-label">
-        <span>{{ field.name }}</span>
-        <n-button v-if="field.helpText" size="tiny" @click="showHelpModal = true" class="help-button"
-          :title="$t('cardEditor.field.viewFieldDescription')">
+        <span>{{ getCleanFieldName(field.name) }}</span>
+        <n-button v-if="field.helpText" text @click="showHelpModal = true" class="help-button"
+          :aria-label="$t('cardEditor.field.viewFieldDescription')" :title="$t('cardEditor.field.viewFieldDescription')">
           <template #icon>
             <n-icon :component="HelpCircleOutline" size="14" />
           </template>
-          {{ $t('cardEditor.field.help') }}
         </n-button>
       </div>
     </template>
@@ -148,16 +141,15 @@
   </n-form-item>
 
   <!-- 字符串数组 -->
-  <n-form-item v-else-if="field.type === 'string-array'" :path="field.key">
+  <n-form-item :show-feedback="false" v-else-if="field.type === 'string-array'" :path="field.key">
     <template #label>
       <div class="field-label">
-        <span>{{ field.name }}</span>
-        <n-button v-if="field.helpText" size="tiny" @click="showHelpModal = true" class="help-button"
-          :title="$t('cardEditor.field.viewFieldDescription')">
+        <span>{{ getCleanFieldName(field.name) }}</span>
+        <n-button v-if="field.helpText" text @click="showHelpModal = true" class="help-button"
+          :aria-label="$t('cardEditor.field.viewFieldDescription')" :title="$t('cardEditor.field.viewFieldDescription')">
           <template #icon>
             <n-icon :component="HelpCircleOutline" size="14" />
           </template>
-          {{ $t('cardEditor.field.help') }}
         </n-button>
       </div>
     </template>
@@ -250,16 +242,15 @@
   </n-form-item>
 
   <!-- 遭遇组选择 -->
-  <n-form-item v-else-if="field.type === 'encounter-group-select'" :path="field.key">
+  <n-form-item :show-feedback="false" v-else-if="field.type === 'encounter-group-select'" :path="field.key">
     <template #label>
       <div class="field-label">
-        <span>{{ field.name }}</span>
-        <n-button v-if="field.helpText" size="tiny" @click="showHelpModal = true" class="help-button"
-          :title="$t('cardEditor.field.viewFieldDescription')">
+        <span>{{ getCleanFieldName(field.name) }}</span>
+        <n-button v-if="field.helpText" text @click="showHelpModal = true" class="help-button"
+          :aria-label="$t('cardEditor.field.viewFieldDescription')" :title="$t('cardEditor.field.viewFieldDescription')">
           <template #icon>
             <n-icon :component="HelpCircleOutline" size="14" />
           </template>
-          {{ $t('cardEditor.field.help') }}
         </n-button>
       </div>
     </template>
@@ -269,16 +260,15 @@
   </n-form-item>
 
   <!-- 职阶选择器 -->
-  <n-form-item v-else-if="field.type === 'class-selector'" :path="field.key">
+  <n-form-item :show-feedback="false" v-else-if="field.type === 'class-selector'" :path="field.key">
     <template #label>
       <div class="field-label">
-        <span>{{ field.name }}</span>
-        <n-button v-if="field.helpText" size="tiny" @click="showHelpModal = true" class="help-button"
-          :title="$t('cardEditor.field.viewFieldDescription')">
+        <span>{{ getCleanFieldName(field.name) }}</span>
+        <n-button v-if="field.helpText" text @click="showHelpModal = true" class="help-button"
+          :aria-label="$t('cardEditor.field.viewFieldDescription')" :title="$t('cardEditor.field.viewFieldDescription')">
           <template #icon>
             <n-icon :component="HelpCircleOutline" size="14" />
           </template>
-          {{ $t('cardEditor.field.help') }}
         </n-button>
       </div>
     </template>
@@ -291,16 +281,15 @@
   </n-form-item>
 
   <!-- 槽位选择器 -->
-  <n-form-item v-else-if="field.type === 'slot-selector'" :path="field.key">
+  <n-form-item :show-feedback="false" v-else-if="field.type === 'slot-selector'" :path="field.key">
     <template #label>
       <div class="field-label">
-        <span>{{ field.name }}</span>
-        <n-button v-if="field.helpText" size="tiny" @click="showHelpModal = true" class="help-button"
-          :title="$t('cardEditor.field.viewFieldDescription')">
+        <span>{{ getCleanFieldName(field.name) }}</span>
+        <n-button v-if="field.helpText" text @click="showHelpModal = true" class="help-button"
+          :aria-label="$t('cardEditor.field.viewFieldDescription')" :title="$t('cardEditor.field.viewFieldDescription')">
           <template #icon>
             <n-icon :component="HelpCircleOutline" size="14" />
           </template>
-          {{ $t('cardEditor.field.help') }}
         </n-button>
       </div>
     </template>
@@ -308,16 +297,15 @@
   </n-form-item>
 
   <!-- 生命/理智徽章 (RuneDial) -->
-  <n-form-item v-else-if="field.type === 'stat-badge'" :path="field.key">
+  <n-form-item :show-feedback="false" v-else-if="field.type === 'stat-badge'" :path="field.key">
     <template #label>
       <div class="field-label">
-        <span>{{ field.name }}</span>
-        <n-button v-if="field.helpText" size="tiny" @click="showHelpModal = true" class="help-button"
-          :title="$t('cardEditor.field.viewFieldDescription')">
+        <span>{{ getCleanFieldName(field.name) }}</span>
+        <n-button v-if="field.helpText" text @click="showHelpModal = true" class="help-button"
+          :aria-label="$t('cardEditor.field.viewFieldDescription')" :title="$t('cardEditor.field.viewFieldDescription')">
           <template #icon>
             <n-icon :component="HelpCircleOutline" size="14" />
           </template>
-          {{ $t('cardEditor.field.help') }}
         </n-button>
       </div>
     </template>
@@ -330,16 +318,15 @@
   </n-form-item>
 
   <!-- 费用金币 (RuneDial) -->
-  <n-form-item v-else-if="field.type === 'cost-coin'" :path="field.key">
+  <n-form-item :show-feedback="false" v-else-if="field.type === 'cost-coin'" :path="field.key">
     <template #label>
       <div class="field-label">
-        <span>{{ field.name }}</span>
-        <n-button v-if="field.helpText" size="tiny" @click="showHelpModal = true" class="help-button"
-          :title="$t('cardEditor.field.viewFieldDescription')">
+        <span>{{ getCleanFieldName(field.name) }}</span>
+        <n-button v-if="field.helpText" text @click="showHelpModal = true" class="help-button"
+          :aria-label="$t('cardEditor.field.viewFieldDescription')" :title="$t('cardEditor.field.viewFieldDescription')">
           <template #icon>
             <n-icon :component="HelpCircleOutline" size="14" />
           </template>
-          {{ $t('cardEditor.field.help') }}
         </n-button>
       </div>
     </template>
@@ -352,16 +339,15 @@
   </n-form-item>
 
   <!-- 等级星环 (RuneDial) -->
-  <n-form-item v-else-if="field.type === 'level-ring'" :path="field.key">
+  <n-form-item :show-feedback="false" v-else-if="field.type === 'level-ring'" :path="field.key">
     <template #label>
       <div class="field-label">
-        <span>{{ field.name }}</span>
-        <n-button v-if="field.helpText" size="tiny" @click="showHelpModal = true" class="help-button"
-          :title="$t('cardEditor.field.viewFieldDescription')">
+        <span>{{ getCleanFieldName(field.name) }}</span>
+        <n-button v-if="field.helpText" text @click="showHelpModal = true" class="help-button"
+          :aria-label="$t('cardEditor.field.viewFieldDescription')" :title="$t('cardEditor.field.viewFieldDescription')">
           <template #icon>
             <n-icon :component="HelpCircleOutline" size="14" />
           </template>
-          {{ $t('cardEditor.field.help') }}
         </n-button>
       </div>
     </template>
@@ -374,16 +360,15 @@
   </n-form-item>
 
   <!-- 图片上传 -->
-  <n-form-item v-else-if="field.type === 'image'" :path="field.key">
+  <n-form-item :show-feedback="false" v-else-if="field.type === 'image'" :path="field.key">
     <template #label>
       <div class="field-label">
-        <span>{{ field.name }}</span>
-        <n-button v-if="field.helpText" size="tiny" @click="showHelpModal = true" class="help-button"
-          :title="$t('cardEditor.field.viewFieldDescription')">
+        <span>{{ getCleanFieldName(field.name) }}</span>
+        <n-button v-if="field.helpText" text @click="showHelpModal = true" class="help-button"
+          :aria-label="$t('cardEditor.field.viewFieldDescription')" :title="$t('cardEditor.field.viewFieldDescription')">
           <template #icon>
             <n-icon :component="HelpCircleOutline" size="14" />
           </template>
-          {{ $t('cardEditor.field.help') }}
         </n-button>
       </div>
     </template>
@@ -429,6 +414,40 @@
     </div>
   </n-form-item>
 
+  <!-- 卡牌选择器：从工作区挑选一张 .card 作为值（如基础签名卡 / 相同卡） -->
+  <n-form-item :show-feedback="false" v-else-if="field.type === 'card-select'" :path="field.key">
+    <template #label>
+      <div class="field-label">
+        <span>{{ getCleanFieldName(field.name) }}</span>
+        <n-button v-if="field.helpText" text @click="showHelpModal = true" class="help-button"
+          :aria-label="$t('cardEditor.field.viewFieldDescription')" :title="$t('cardEditor.field.viewFieldDescription')">
+          <template #icon>
+            <n-icon :component="HelpCircleOutline" size="14" />
+          </template>
+        </n-button>
+      </div>
+    </template>
+    <n-input-group>
+      <n-input :value="value" readonly :placeholder="$t('cardEditor.field.clickToSelectCard')" />
+      <n-button type="primary" @click="showCardBrowser = true">
+        {{ $t('cardEditor.field.selectCard') }}
+      </n-button>
+      <n-button v-if="value" @click="$emit('update:value', '')">
+        {{ $t('cardEditor.field.clear') }}
+      </n-button>
+    </n-input-group>
+    <n-modal v-model:show="showCardBrowser" preset="card" style="width: 80%; max-width: 800px;">
+      <template #header>
+        <n-text>{{ $t('cardEditor.field.selectCard') }}</n-text>
+      </template>
+      <div class="card-selector-content">
+        <CardFileBrowser :visible="showCardBrowser" :single-select="true"
+          @update:visible="showCardBrowser = $event"
+          @confirm="onCardSelected" />
+      </div>
+    </n-modal>
+  </n-form-item>
+
   <!-- 帮助文本模态框 -->
   <n-modal v-model:show="showHelpModal" preset="dialog" :title="$t('cardEditor.field.fieldDescription')" style="width: 600px;">
     <div class="help-content">
@@ -456,6 +475,7 @@ import ClassSelector from './ClassSelector.vue';
 import SlotSelector from './SlotSelector.vue';
 import RuneDial from './RuneDial.vue';
 import BodyRichTextEditor from './BodyRichTextEditor.vue';
+import CardFileBrowser from './CardFileBrowser.vue';
 
 interface Props {
   field: FormField;
@@ -466,6 +486,14 @@ interface Props {
 }
 
 const props = defineProps<Props>();
+
+// 卡牌选择器（card-select 字段）
+const showCardBrowser = ref(false);
+const onCardSelected = (items: any[]) => {
+  const item = (items || []).find((it) => it?.type === 'card');
+  if (item?.fullPath) emit('update:value', item.fullPath);
+  showCardBrowser.value = false;
+};
 const emit = defineEmits<{
   'update:value': [value: any];
   'update:subclasses': [value: string[]];
@@ -573,7 +601,7 @@ const getLocationIconUrl = (value: string): string | null => getIconUrlByChinese
 
 // 去掉emoji和空格，获取纯净的字段名
 const getCleanFieldName = (fieldName: string): string => {
-  return fieldName.replace(/[^\u4e00-\u9fffa-zA-Z0-9]/g, '').trim();
+  return fieldName.replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s]+/u, '').trim();
 };
 
 // 格式化文件大小
@@ -643,6 +671,12 @@ const handleFileChange = async (data: { file: UploadFileInfo; fileList: UploadFi
 </script>
 
 <style scoped>
+.card-selector-content {
+  height: 600px;
+  max-height: 70vh;
+  overflow: hidden;
+}
+
 /* 样式保持不变 */
 .multi-select-container,
 .string-array-container,
@@ -676,9 +710,9 @@ const handleFileChange = async (data: { file: UploadFileInfo; fileList: UploadFi
   align-items: center;
   gap: 8px;
   padding: 8px;
-  border: 1px solid #d9d9d9;
+  border: 1px solid var(--line);
   border-radius: 6px;
-  background: #f9f9f9;
+  background: var(--bg-3);
 }
 
 .editing-item .n-input {
@@ -697,8 +731,8 @@ const handleFileChange = async (data: { file: UploadFileInfo; fileList: UploadFi
 }
 
 .display-item:hover {
-  background: #f5f5f5;
-  border-color: #e0e0e0;
+  background: var(--bg-3);
+  border-color: var(--fg-3);
 }
 
 .item-content {
@@ -735,28 +769,11 @@ const handleFileChange = async (data: { file: UploadFileInfo; fileList: UploadFi
 }
 
 .help-button {
-  color: #606266;
-  background: #f4f4f5;
-  border: 1px solid #e4e7ed;
-  border-radius: 4px;
-  padding: 2px 6px;
-  font-size: 12px;
-  transition: all 0.2s ease;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
+  color: var(--fg-3);
+  min-width: 22px;
   min-height: 20px;
 }
-
-.help-button:hover {
-  color: #409eff;
-  background: #ecf5ff;
-  border-color: #b3d8ff;
-}
-
-.help-button:active {
-  transform: scale(0.95);
-}
+.help-button:hover { color: var(--blue); }
 
 .loc-opt {
   display: inline-flex;
@@ -797,11 +814,11 @@ const handleFileChange = async (data: { file: UploadFileInfo; fileList: UploadFi
   font-family: inherit;
   margin: 0;
   padding: 16px;
-  background: #f5f5f5;
+  background: var(--bg-3);
   border-radius: 8px;
   word-wrap: break-word;
   font-size: 14px;
-  color: #333;
+  color: var(--fg);
   
   /* --- 新增的核心代码 --- */
   -webkit-user-select: text; /* 兼容 WebKit (pywebview 在 macOS/Linux 上常用) */
@@ -860,17 +877,17 @@ const handleFileChange = async (data: { file: UploadFileInfo; fileList: UploadFi
 
 /* 上传组件样式优化 */
 :deep(.n-upload-dragger) {
-  border: 2px dashed #d9d9d9;
+  border: 2px dashed var(--line);
   border-radius: 8px;
   transition: border-color 0.3s ease;
 }
 
 :deep(.n-upload-dragger:hover) {
-  border-color: #40a9ff;
+  border-color: var(--blue);
 }
 
 :deep(.n-upload-dragger.n-upload-dragger--drag-over) {
-  border-color: #1890ff;
+  border-color: var(--blue);
   background: rgba(24, 144, 255, 0.02);
 }
 </style>

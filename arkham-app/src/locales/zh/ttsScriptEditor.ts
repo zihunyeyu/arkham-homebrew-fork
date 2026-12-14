@@ -1,6 +1,8 @@
 export default {
+  expand: '展开',
+  collapse: '收起',
   // 卡片标题
-  title: '📢 TTS脚本',
+  title: 'TTS 脚本',
 
   // 脚本ID部分
   scriptId: {
@@ -51,7 +53,7 @@ export default {
       colorPlaceholder: '选择颜色',
       addBtn: '➕ 添加按钮',
     },
-    signatureCardsLabel: '🃏 签名卡配置',
+    signatureCardsLabel: '签名卡配置',
     addSignatureCard: '➕ 添加签名卡',
     selectSignatureCards: '选择签名卡',
   },

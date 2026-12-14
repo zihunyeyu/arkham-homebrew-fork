@@ -36,17 +36,15 @@ const handleMouseDown = (event: MouseEvent) => {
 .splitter {
   position: relative;
   cursor: col-resize;
-  background: linear-gradient(180deg, #e2e8f0 0%, #cbd5e0 100%);
-  border-left: 1px solid rgba(255, 255, 255, 0.5);
-  border-right: 1px solid rgba(0, 0, 0, 0.1);
+  background: linear-gradient(to right,var(--bg-2) 2px,var(--line) 2px 3px,var(--bg-2) 3px);
   transition: background 0.2s ease;
   user-select: none;
 }
 
 .splitter:hover,
 .splitter.is-active {
-  background: linear-gradient(180deg, #667eea 0%, #764ba2 100%);
-  box-shadow: 0 0 10px rgba(102, 126, 234, 0.3);
+  background: var(--blue);
+  transition: none;
 }
 
 .splitter-vertical {
@@ -90,6 +88,6 @@ const handleMouseDown = (event: MouseEvent) => {
 
 .splitter:hover .dot,
 .splitter.is-active .dot {
-  background: white;
+  background: var(--bg-2);
 }
 </style>
