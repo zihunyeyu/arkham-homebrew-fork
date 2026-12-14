@@ -26,32 +26,38 @@
 ## ✨ 核心特性
 
 ### 📝 可视化卡牌编辑器
+
 - **20+ 种卡牌类型支持**：调查员、技能、支援、事件、弱点、地点、密谋、剧本、敌人等
 - **所见即所得编辑**：实时预览卡牌效果，直观调整设计
 - **智能表单系统**：根据卡牌类型自动显示相关字段，简化编辑流程
 
 ### 🌐 双语支持
+
 - **界面语言**：中文/英文界面随意切换
 - **字体系统**：自动适配中英文字体，支持混排
 - **富文本渲染**：支持 HTML 风格标签（粗体、斜体、图标、换行等）
 
 ### 🎨 高级排版控制
+
 - **插画变换编辑**：精确调整图片的缩放、裁剪、旋转、位移和翻转
 - **文字边界编辑**：自定义文本区域位置和大小，实现复杂排版
 - **模板系统**：305+ 精美卡牌模板，覆盖全系列卡牌类型
 
 ### 📦 内容包管理
+
 - **项目组织**：基于工作区的文件管理，支持大型项目
 - **遭遇组系统**：轻松管理剧本/战役中的卡组结构
 - **批量操作**：支持内容包级别的批量导出和编号
 
 ### 🎲 多格式导出
+
 - **图片导出**：PNG/JPG 格式，支持自定义 DPI 和出血
 - **PDF 导出**：适合打印的拼版 PDF，支持 A4/Letter 等规格
 - **TTS 导出**：一键生成 Tabletop Simulator 脚本和对象
 - **ArkhamDB 导出**：导出为 ArkhamDB 格式，方便分享
 
 ### 🚀 专业功能
+
 - **AI 出血处理**：使用 LaMa 或镜像算法自动生成出血区域
 - **GitHub 图床**：集成图床功能，快速分享卡牌图片
 - **牌组构建器**：支持复杂的 DeckOption 系统，构建可选牌组
@@ -65,10 +71,8 @@
 
 1. **下载应用**
    访问 [GitHub Releases](https://github.com/xziying44/arkham-homebrew/releases) 页面，下载最新版本的 `arkham-homebrew-windows-x64.zip`
-
 2. **解压文件**
    将 ZIP 文件解压到任意目录（建议路径不包含中文）
-
 3. **运行程序**
    双击 `Arkham Card Maker.exe` 启动应用
 
@@ -91,17 +95,49 @@ Arkham Card Maker/
 
 1. **下载应用**
    访问 [GitHub Releases](https://github.com/xziying44/arkham-homebrew/releases) 页面，根据您的 Mac 芯片类型下载：
+
    - **Apple Silicon（M1/M2/M3）**：下载 `Arkham-Card-Maker-macOS-arm64.dmg`
    - **Intel 芯片**：下载 `Arkham-Card-Maker-macOS-x86_64.dmg`
-
 2. **安装应用**
+
    - 双击 `.dmg` 文件打开安装器
    - 将 "Arkham Card Maker" 拖入 "Applications" 文件夹
-
 3. **首次运行**
+
    - 打开 "应用程序" 文件夹，找到 "Arkham Card Maker"
    - 右键点击，选择 "打开"（首次需要授权运行未签名应用）
    - 在弹出的安全提示中点击 "打开"
+
+---
+
+## 🐳 Docker Compose（Linux 本地部署）
+
+适合在 Linux 上以服务方式运行，无需在本机安装 Python/Node 依赖。
+
+```bash
+# 1) 准备持久化目录：workspace 为卡牌工作区，data 保存配置与日志
+mkdir -p workspace data
+
+# 2) 构建并启动（首次构建需下载依赖）
+docker compose up -d --build
+
+# 3) 浏览器打开
+#    http://127.0.0.1:5000
+```
+
+启动时容器会自动打开 `/workspace`，在首页“最近项目”中点击 `workspace` 即可进入编辑器（容器内没有桌面环境，无法弹出系统目录选择框）。
+
+常用参数：
+
+| 需求             | 命令/变量                                                     |
+| ---------------- | ------------------------------------------------------------- |
+| 使用已有卡牌目录 | `ARKHAM_WORKSPACE_DIR=/home/you/cards docker compose up -d` |
+| 允许局域网访问   | `ARKHAM_BIND=0.0.0.0 docker compose up -d`                  |
+| 查看日志         | `docker compose logs -f app`                                |
+| 停止服务         | `docker compose down`                                       |
+| 数据持久化       | `./data`（配置/日志）与 `./workspace`（卡牌）             |
+
+说明：当前 compose 使用 `network_mode: host`（本机 Docker bridge 的 veth 受限）；若你的 Docker 网络正常，可改为 `ports: ["5000:5000"]` 并移除 host 网络配置。
 
 ---
 
@@ -119,17 +155,15 @@ Arkham Card Maker/
 
 1. **新建卡牌文件**
    在左侧文件树中右键点击目录，选择 **"新建文件"**，输入文件名（如 `my-card.card`）
-
 2. **选择卡牌类型**
    在编辑面板中，从 **"卡牌类型"** 下拉菜单选择类型（如"技能"、"支援"等）
-
 3. **填写卡牌信息**
    根据表单提示填写卡牌字段：
+
    - **基础信息**：卡牌名称、副标题、特质等
    - **数值属性**：费用、技能图标、生命/理智等
    - **文本内容**：卡牌描述、规则文本、引用文字等
    - **插画设置**：上传或选择插画图片
-
 4. **实时预览**
    右侧预览面板会实时显示卡牌效果，调整满意后点击 **"保存"**
 
@@ -145,11 +179,12 @@ Arkham Card Maker/
 完成编辑后，您可以导出为多种格式：
 
 1. **单卡导出**
+
    - 点击卡牌编辑器右上角的 **"导出"** 按钮
    - 选择格式（PNG/JPG）、规格（标准/Poker/Tarot 等）和出血选项
    - 点击确认，图片将保存到工作区对应目录
-
 2. **批量导出**
+
    - 切换到 **"TTS 导出"** 页面
    - 选择内容包或遭遇组
    - 点击 **"导出 TTS"** 或 **"导出 PNP PDF"**，批量生成所有卡牌
@@ -159,6 +194,7 @@ Arkham Card Maker/
 ## 📖 更多资源
 
 - **用户指南**：[完整用户手册](docs/user-guide-zh.md)（详细功能说明与高级用法）
+- **arkham.build / ArkhamHorror 工作流**：[自定义卡牌端到端工作流](docs/arkhambuild-workflow.md)（卡牌 code 约定与导出/导入步骤）
 - **GitHub 仓库**：[https://github.com/xziying44/arkham-homebrew](https://github.com/xziying44/arkham-homebrew)
 - **问题反馈**：[提交 Issue](https://github.com/xziying44/arkham-homebrew/issues)
 - **更新日志**：[查看 Releases](https://github.com/xziying44/arkham-homebrew/releases)
