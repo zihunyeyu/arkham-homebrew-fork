@@ -1,14 +1,17 @@
 import json
 import os
 import random
+import re
 import uuid
 from typing import Dict, List, Any, Optional
 from datetime import datetime
 
 from bin.card2arkhamdb import Card2ArkhamDBConverter
 from bin import card_numbering
+from bin.incremental_export import BuildExport, JSON_VERSION, digest, export_lock, export_images
 from bin.pnp_exporter import PNPExporter
 from bin.tts_script_generator import TtsScriptGenerator
+
 
 
 class ContentPackageManager:
@@ -287,23 +290,87 @@ class ContentPackageManager:
 
     # ==================== ArkhamDB导出功能 ====================
 
-    def export_to_arkhamdb(self, output_path: str = None) -> Dict[str, Any]:
+    def export_to_arkhamdb(self, output_path: str = None, use_build_code: bool = False,
+                           incremental: Optional[BuildExport] = None) -> Dict[str, Any]:
         """
         导出为ArkhamDB格式
         Args:
             output_path: 输出文件路径，如果不指定则自动生成
+            use_build_code: True 时导出 arkham.build 自定义内容（code=build_code, pack_code=slug）
         Returns:
             dict: 包含导出结果和日志信息的字典
         """
         try:
-            self._add_log("开始导出ArkhamDB格式...")
+            mode_label = "arkham.build" if use_build_code else "ArkhamDB"
+            self._add_log(f"开始导出{mode_label}格式...")
             # 生成包代码
-            pack_code = self._get_pack_code()
+            pack_code = self._get_pack_code(use_build_code)
             self._add_log(f"包代码: {pack_code}")
+            # 本地卡图 base（如 ArkhamHorror 的 http://localhost:8080/img/arkham）
+            image_base = ""
+            if use_build_code:
+                image_base = (self.content_package.get("meta", {}).get("arkhambuild_image_base") or "").strip()
+                if image_base:
+                    self._add_log(f"本地卡图 base: {image_base}")
             signature_to_investigator = {}  # 签名卡ID -> 调查员ID的映射
             customization_text_map = {}  # 绑定卡脚本ID -> 定制卡正文
 
             cards = self.content_package.get("cards", [])
+
+            # arkham.build 链路：确保每张卡有 build_code（:slug:NNN），并建立 script_id -> build_code 映射
+            script_id_to_build_code = {}
+            if use_build_code:
+                script_id_to_build_code = self._prepare_build_codes(cards, pack_code, incremental=incremental)
+
+            def read_card(name):
+                if incremental and name in incremental.sources:
+                    return incremental.sources[name]
+                return self._read_card_json(name)
+
+            investigator_signatures = {}
+
+            # 平行调查员映射：subtype=平行 的调查员 → 同名的非平行调查员（用于 alternate_of）
+            parallel_investigator_map = {}
+            if use_build_code:
+                base_by_name = {}
+                parallel_entries = []
+                for card_meta in cards:
+                    card_filename = card_meta.get("filename", "")
+                    if not card_filename:
+                        continue
+                    cd = read_card(card_filename)
+                    if not cd or cd.get("type") != "调查员":
+                        continue
+                    code = str(cd.get("build_code") or "").strip()
+                    if not code:
+                        continue
+                    clean_name = re.sub(r'^<[^>]*>', '', str(cd.get("name", ""))).strip()
+                    if cd.get("subtype") == "平行":
+                        parallel_entries.append((code, clean_name))
+                    else:
+                        base_by_name.setdefault(clean_name, code)
+                for pcode, pname in parallel_entries:
+                    base = base_by_name.get(pname)
+                    if base and base != pcode:
+                        parallel_investigator_map[pcode] = base
+                        self._add_log(f"  平行调查员映射: {pcode} -> {base}")
+
+            # 进阶/替换签名卡是可选项：只保留 restrictions，不进 deck_requirements
+            optional_signature_codes = set()
+            for card_meta in cards:
+                card_filename = card_meta.get("filename", "")
+                if not card_filename:
+                    continue
+                cd = read_card(card_filename)
+                if not cd:
+                    continue
+                variant = str(cd.get("signature_variant") or "").strip()
+                if variant in ("进阶", "替换"):
+                    code = str(cd.get("build_code") or "").strip()
+                    if code:
+                        optional_signature_codes.add(code)
+                        self._add_log(f"  可选签名卡({variant}): {code}")
+
             self._add_log(f"第一遍扫描：查找调查员的签名卡...")
 
             for card_meta in cards:
@@ -311,7 +378,7 @@ class ContentPackageManager:
                 if not card_filename:
                     continue
 
-                card_data = self._read_card_json(card_filename)
+                card_data = read_card(card_filename)
                 if not card_data:
                     continue
 
@@ -324,13 +391,60 @@ class ContentPackageManager:
 
                         if signatures and len(signatures) > 0:
                             signature_dict = signatures[0]  # 取第一个签名卡组
+                            investigator_signatures[card_filename] = list(signature_dict)
                             for sig_id in signature_dict.keys():
-                                signature_to_investigator[sig_id] = investigator_id
-                                self._add_log(f"  找到签名卡映射: {sig_id} -> {investigator_id}")
+                                if use_build_code:
+                                    inv_bc = script_id_to_build_code.get(investigator_id) or (
+                                        card_data.get('build_code') or investigator_id
+                                    )
+                                    sig_bc = script_id_to_build_code.get(sig_id) or sig_id
+                                    self._assign_signature_owner(
+                                        signature_to_investigator, sig_bc, inv_bc, parallel_investigator_map
+                                    )
+                                else:
+                                    signature_to_investigator[sig_id] = investigator_id
+                                    self._add_log(f"  找到签名卡映射: {sig_id} -> {investigator_id}")
                     except Exception as e:
                         self._add_log(f"  处理调查员签名卡时出错: {e}")
 
             self._add_log(f"签名卡映射完成，共找到 {len(signature_to_investigator)} 张签名卡")
+
+            # 签名卡组：进阶/替换卡 → 其基础签名卡（deck_requirements 的替代 code）
+            # 并由基础签名卡反推归属调查员，自动补 restrictions。
+            code_by_filename = {}
+            for card_meta in cards:
+                card_filename = card_meta.get("filename", "")
+                if not card_filename:
+                    continue
+                cd = read_card(card_filename)
+                if not cd:
+                    continue
+                code = str(cd.get("build_code") or "").strip()
+                if code:
+                    code_by_filename[card_filename] = code
+            signature_alt_map = {}
+            _alt_inv_log = []
+            for card_meta in cards:
+                card_filename = card_meta.get("filename", "")
+                if not card_filename:
+                    continue
+                cd = read_card(card_filename)
+                if not cd:
+                    continue
+                base_path = str(cd.get("signature_base") or "").strip()
+                code = str(cd.get("build_code") or "").strip()
+                if not base_path or not code:
+                    continue
+                base_code = code_by_filename.get(base_path) or base_path
+                signature_alt_map.setdefault(base_code, []).append(code)
+                inv = signature_to_investigator.get(base_code)
+                if inv and code not in signature_to_investigator:
+                    signature_to_investigator[code] = inv
+                _alt_inv_log.append((base_code, code, inv))
+            for base_code, code, inv in _alt_inv_log:
+                self._add_log(
+                    f"  签名卡替代: {base_code} <- {code}" + (f"（归属 {inv}）" if inv else "（未找到基础签名归属）")
+                )
 
             # 第二遍扫描：收集定制卡绑定（所有卡牌可作为绑定目标）
             self._add_log("第二遍扫描：收集定制卡绑定 → customization_text 映射...")
@@ -338,7 +452,7 @@ class ContentPackageManager:
                 card_filename = card_meta.get("filename", "")
                 if not card_filename:
                     continue
-                card_data = self._read_card_json(card_filename)
+                card_data = read_card(card_filename)
                 if not card_data or card_data.get('type') != '定制卡':
                     continue
                 try:
@@ -350,7 +464,7 @@ class ContentPackageManager:
                     if not self.workspace_manager._is_path_in_workspace(bind_path):
                         self._add_log(f"  跳过定制卡绑定：路径不在工作空间内 {bind_path}")
                         continue
-                    base_json = self._read_card_json(bind_path)
+                    base_json = read_card(bind_path)
                     if not base_json:
                         self._add_log(f"  跳过定制卡绑定：找不到绑定卡 {bind_path}")
                         continue
@@ -359,18 +473,24 @@ class ContentPackageManager:
                     if not base_id:
                         self._add_log(f"  跳过定制卡绑定：无法解析脚本ID {bind_path}")
                         continue
+                    # arkham.build 链路：customization_text 以 build_code 为键
+                    if use_build_code:
+                        map_key = script_id_to_build_code.get(base_id) or (base_json.get('build_code') or base_id)
+                    else:
+                        map_key = base_id
                     # 冲突策略：仅保留首个，后续告警
-                    if base_id in customization_text_map:
-                        self._add_log(f"⚠️ 警告：存在多个定制卡同时绑定 {base_id}，仅采用首个")
+                    if map_key in customization_text_map:
+                        self._add_log(f"⚠️ 警告：存在多个定制卡同时绑定 {map_key}，仅采用首个")
                         continue
                     body = (card_data or {}).get('body', '') or ''
-                    customization_text_map[base_id] = body
-                    self._add_log(f"  映射 customization_text：{base_id} ← 定制卡 [{card_data.get('name', '')}]")
+                    customization_text_map[map_key] = body
+                    self._add_log(f"  映射 customization_text：{map_key} ← 定制卡 [{card_data.get('name', '')}]")
                 except Exception as e:
                     self._add_log(f"  处理定制卡绑定失败：{e}")
 
             # 转换卡牌
             converted_cards = []
+            failed_cards: List[Dict[str, Any]] = []
             cards = self.content_package.get("cards", [])
             encounter_sets = self.content_package.get("encounter_sets", [])
 
@@ -384,10 +504,42 @@ class ContentPackageManager:
                         self._add_log(f"✗ 跳过卡牌 {i + 1}: 缺少文件名")
                         continue
 
-                    card_data = self._read_card_json(card_filename)
+                    card_data = read_card(card_filename)
                     if not card_data:
                         self._add_log(f"✗ 跳过卡牌 {i + 1}: 无法读取卡牌数据")
                         continue
+
+                    # 定制卡只是文本片段：已通过绑定注入到基础卡的 customization_text，
+                    # 不再作为独立卡牌导出（否则 build 里会多出一张不能打的卡）
+                    if card_data.get("type") == "定制卡":
+                        bind = (((card_data.get("tts_config") or {}).get("custom") or {}).get("bind") or {}).get("path")
+                        if bind:
+                            self._add_log(
+                                f"↷ 跳过定制卡 {card_data.get('name', '')}：已绑定 {bind}，正文作为 customization_text 注入"
+                            )
+                            continue
+
+                    if incremental:
+                        # 只纳入这张卡实际引用的关系。绑定卡、可选签名、重印和
+                        # 平行调查员发生改变时，关联卡的 JSON 也要重新转换。
+                        code = code_by_filename[card_filename]
+                        owner = signature_to_investigator.get(code)
+                        signatures = []
+                        for sid in investigator_signatures.get(card_filename, []):
+                            sig = script_id_to_build_code.get(sid, sid)
+                            signatures.append((sig, sig in optional_signature_codes, signature_alt_map.get(sig)))
+                        encounter = card_data.get('encounter_group')
+                        key = digest([
+                            JSON_VERSION, incremental.hashes[card_filename], card_meta, pack_code, image_base,
+                            owner, parallel_investigator_map.get(owner), parallel_investigator_map.get(code),
+                            customization_text_map.get(code), signatures,
+                            code_by_filename.get(str(card_data.get('duplicate_of') or '').strip()),
+                            [e.get('code') for e in encounter_sets if encounter and e.get('name') == encounter],
+                        ])
+                        cached = incremental.reuse(card_filename, key)
+                        if cached is not None:
+                            converted_cards.extend(cached)
+                            continue
 
                     # 使用Card2ArkhamDBConverter转换卡牌
                     converter = Card2ArkhamDBConverter(
@@ -397,9 +549,18 @@ class ContentPackageManager:
                         encounter_sets=encounter_sets,
                         workspace_manager=self.workspace_manager,
                         signature_to_investigator=signature_to_investigator,
-                        customization_text_map=customization_text_map
+                        customization_text_map=customization_text_map,
+                        use_build_code=use_build_code,
+                        script_id_to_build_code=script_id_to_build_code,
+                        image_base=image_base,
+                        parallel_investigator_map=parallel_investigator_map,
+                        optional_signature_codes=optional_signature_codes,
+                        signature_alt_map=signature_alt_map,
+                        code_by_filename=code_by_filename
                     )
                     converted_card = converter.convert()
+                    if incremental:
+                        incremental.converted(card_filename, key, converted_card)
                     converted_cards.extend(converted_card)
 
                     # 记录成功信息
@@ -408,23 +569,48 @@ class ContentPackageManager:
                     self._add_log(f"✓ 成功转换卡牌: {card_name} {image_info}")
 
                 except Exception as e:
-                    self._add_log(f"✗ 转换卡牌 {i + 1} 失败: {e}")
+                    card_name = "?"
+                    try:
+                        card_name = (card_data or {}).get("name") or "?"
+                    except Exception:
+                        pass
+                    failed_cards.append({"index": i + 1, "name": card_name, "error": str(e)})
+                    self._add_log(f"✗ 转换卡牌 {i + 1} 失败（{card_name}）: {e}")
                     continue
 
             # 构建ArkhamDB格式数据
-            arkhamdb_data = self._build_arkhamdb_data(pack_code, converted_cards)
+            arkhamdb_data = self._build_arkhamdb_data(pack_code, converted_cards, use_build_code=use_build_code)
 
-            # 保存文件
             if not output_path:
-                output_path = self._generate_output_path()
+                output_path = self._generate_output_path(use_build_code)
+            stats = {}
+            if incremental:
+                if failed_cards:
+                    raise ValueError("部分卡牌转换失败，已保留上次导出：" +
+                                     "、".join(f"{c['name']}({c['error']})" for c in failed_cards))
+                if incremental.changed and not image_base:
+                    self._validate_image_urls({"data": {"cards": incremental.changed}})
+                stats = incremental.save(arkhamdb_data)
+                self._add_log(f"JSON 转换 {stats['converted']} 张，复用 {stats['reused']} 张，"
+                              f"移除 {stats['removed']} 张。" + ("已更新文件" if stats["written"] else "内容未变，未写入"))
+            else:
+                if use_build_code:
+                    self._validate_image_urls(arkhamdb_data)
+                self._save_arkhamdb_file(arkhamdb_data, output_path)
 
-            self._save_arkhamdb_file(arkhamdb_data, output_path)
-
-            self._add_log(f"成功导出ArkhamDB格式文件: {output_path}")
-            self._add_log(f"总共转换了 {len(converted_cards)} 张卡牌")
+            self._add_log(f"成功导出{mode_label}格式文件: {output_path}")
+            self._add_log(f"导出数组共 {len(converted_cards)} 条记录")
+            if failed_cards:
+                self._add_log(
+                    f"⚠️ 有 {len(failed_cards)} 张卡牌转换失败并从导出中缺失："
+                    + "、".join(f"{c['name']}({c['error']})" for c in failed_cards)
+                )
 
             return {
                 "success": True,
+                # 有卡转换失败 → 明确回报，前端可以标红（不再静默少卡）
+                "failed_cards": failed_cards,
+                "json_stats": stats,
                 "arkhamdb_data": arkhamdb_data,
                 "output_path": output_path,
                 "logs": self.logs.copy()
@@ -489,9 +675,19 @@ class ContentPackageManager:
         except:
             return {}
 
-    def _get_pack_code(self) -> str:
-        """获取或生成包代码"""
-        pack_code = self.content_package.get("meta", {}).get("code", "")
+    def _get_pack_code(self, use_build_code: bool = False) -> str:
+        """获取或生成包代码
+
+        arkham.build 链路：pack_code 使用内容包的 slug（稳定人类可读码），
+        而非 meta.code（UUID）。
+        """
+        meta = self.content_package.get("meta", {})
+        if use_build_code:
+            slug = meta.get("slug", "")
+            if slug:
+                return slug
+            self._add_log("⚠️ 内容包缺少 slug，回退使用 meta.code 作为 pack_code")
+        pack_code = meta.get("code", "")
         if not pack_code:
             pack_code = str(uuid.uuid4())[:8]
         return pack_code
@@ -509,13 +705,28 @@ class ContentPackageManager:
 
         return f"(图片: {', '.join(info)})" if info else "(无图片)"
 
-    def _build_arkhamdb_data(self, pack_code: str, cards: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """构建ArkhamDB格式数据"""
+    def _build_arkhamdb_data(self, pack_code: str, cards: List[Dict[str, Any]], use_build_code: bool = False) -> Dict[str, Any]:
+        """构建ArkhamDB/arkham.build格式数据"""
         meta_info = self.content_package.get("meta", {})
+
+        # meta.code 保持内容包 UUID；arkham.build 链路下 pack_code 是 slug
+        meta_code = meta_info.get("code", "") or pack_code
+
+        pack_entry = {
+            "code": pack_code,
+            "name": meta_info.get("name", "Unknown"),
+        }
+        if not use_build_code:
+            pack_entry["date_release"] = datetime.now().strftime('%Y-%m-%d')
+        # arkham.build 的自制内容列表用 data.packs[0].icon_url 显示封面
+        # （fan-made-content-preview.tsx: project.data.packs[0]?.icon_url）
+        pack_icon = meta_info.get("icon_url") or meta_info.get("banner_url") or ""
+        if pack_icon:
+            pack_entry["icon_url"] = pack_icon
 
         arkhamdb_result = {
             "meta": {
-                "code": pack_code,
+                "code": meta_code,
                 "name": meta_info.get("name", "Unknown"),
                 "description": meta_info.get("description", ""),
                 "author": meta_info.get("author", "Unknown"),
@@ -530,12 +741,7 @@ class ContentPackageManager:
             "data": {
                 "cards": cards,
                 "encounter_sets": [],
-                "packs": [{
-                    "code": pack_code,
-                    "name": meta_info.get("name", "Unknown"),
-                    "date_release": datetime.now().strftime('%Y-%m-%d'),
-                    **({"icon_url": meta_info["icon_url"]} if meta_info.get("icon_url") else {}),
-                }]
+                "packs": [pack_entry]
             }
         }
 
@@ -555,17 +761,198 @@ class ContentPackageManager:
 
             arkhamdb_encounter_sets.append(encounter_data)
 
-        # 设置encounter_sets到两个位置（保持与原结构一致）
+        # 设置encounter_sets
         arkhamdb_result["data"]["encounter_sets"] = arkhamdb_encounter_sets
-        arkhamdb_result["encounter_sets"] = arkhamdb_encounter_sets
+        # 兼容旧 ArkhamDB 导出：保留顶层 encounter_sets（arkham.build 会忽略多余键）
+        if not use_build_code:
+            arkhamdb_result["encounter_sets"] = arkhamdb_encounter_sets
 
         return arkhamdb_result
 
-    def _generate_output_path(self) -> str:
+    def _extract_card_number_int(self, card_data: Dict[str, Any]) -> int:
+        """从 card_number 提取整数编号，失败返回 0"""
+        cn = str(card_data.get("card_number", "") or "")
+        m = re.search(r'\d+', cn)
+        return int(m.group()) if m else 0
+
+    def _format_build_code(self, slug: str, n: int) -> str:
+        """生成 build_code（格式集中于此）。
+
+        使用 `:slug:NNN`（前导冒号 + 中间冒号）——这是 ArkhamHorror 内置 Homebrew
+        的必需格式：前端 `cardImgPath` 等用正则 `/^:(.+):([^:]+)$/` 解析卡图/遭遇组
+        路径，无冒号会回退到官方 cards/ 目录导致卡图不显示。
+        （代价：arkham.build 的 deck_requirements/restrictions 解析需配合
+        arkham.build 侧的冒号 code 支持，见 arkhambuild-workflow.md。）
+        """
+        return f":{slug}:{n:03d}"
+
+    def _assign_signature_owner(self, mapping: Dict[str, str], sig_code: str,
+                                inv_code: str, parallel_map: Dict[str, str]) -> None:
+        """分配签名卡归属。
+
+        普通版与平行版共用同一张签名卡时，签名卡 restrictions 优先指向**非平行**
+        调查员；平行调查员通过 `alternate_of` 自动继承访问权（arkham.build 的
+        filterRequired 逻辑）。
+        """
+        existing = mapping.get(sig_code)
+        prefer_non_parallel = inv_code not in parallel_map
+        existing_is_parallel = existing in parallel_map
+        if existing is None or (prefer_non_parallel and existing_is_parallel):
+            mapping[sig_code] = inv_code
+            self._add_log(f"  找到签名卡映射: {sig_code} -> {inv_code}")
+        else:
+            self._add_log(f"  共享签名保持: {sig_code} -> {existing}（{inv_code} 经 alternate_of 继承）")
+
+    def _prepare_build_codes(self, cards: List[Dict[str, Any]], slug: str, force: bool = False,
+                             incremental: Optional[BuildExport] = None) -> Dict[str, str]:
+        """arkham.build 链路：为缺失 build_code 的卡自动生成 :slug:NNN 并回写
+
+        Args:
+            force: True 时覆盖已有 build_code（按 slug + 现有 card_number 重算）
+
+        Returns:
+            Dict[str, str]: script_id -> build_code 映射（用于签名卡/定制卡绑定翻译）
+        """
+        mapping = {}
+        seen = {}
+        for i, card_meta in enumerate(cards):
+            filename = card_meta.get("filename", "")
+            if not filename:
+                if incremental:
+                    raise ValueError(f"第 {i + 1} 张卡缺少文件名")
+                continue
+            card_data = self._read_card_json(filename)
+            if not card_data:
+                if incremental:
+                    raise ValueError(f"无法读取 {filename}，请恢复文件或从包中移除该卡")
+                continue
+            build_code = str(card_data.get("build_code") or "").strip()
+            if force or not build_code:
+                n = self._extract_card_number_int(card_data) or (i + 1)
+                build_code = self._format_build_code(slug, n)
+                card_data["build_code"] = build_code
+                try:
+                    saved = self.workspace_manager.save_file_content(
+                        filename, json.dumps(card_data, ensure_ascii=False, indent=2)
+                    )
+                    if saved is False:
+                        raise ValueError(f"保存 {filename} 失败")
+                    self._add_log(f"{'刷新' if force else '自动生成'} build_code: {filename} -> {build_code}")
+                except Exception as e:
+                    if incremental:
+                        raise
+                    self._add_log(f"回写 build_code 失败 {filename}: {e}")
+            if incremental:
+                if build_code in seen:
+                    raise ValueError(f"编号 {build_code} 重复：{seen[build_code]} 和 {filename}")
+                incremental.remember(filename, card_data)
+            # 查重
+            if build_code in seen:
+                self._add_log(f"⚠️ build_code 重复: {seen[build_code]} 与 {filename} 同为 {build_code}")
+            else:
+                seen[build_code] = filename
+            # script_id -> build_code
+            try:
+                sid = self.tts_generator.extract_script_id_from_card_json(card_data)
+            except Exception:
+                sid = ""
+            if sid:
+                mapping[sid] = build_code
+        return mapping
+
+    def _validate_image_urls(self, arkhamdb_data: Dict[str, Any]) -> None:
+        """arkham.build 链路：校验图片 URL 可公开访问，本地/失效链接给出警告"""
+        try:
+            import requests
+        except ImportError:
+            self._add_log("⚠️ 未安装 requests，跳过图片 URL 可访问性校验")
+            return
+        cards = arkhamdb_data.get("data", {}).get("cards", [])
+        urls = []
+        for card in cards:
+            for key in ("image_url", "thumbnail_url", "back_image_url", "back_thumbnail_url"):
+                v = card.get(key)
+                if isinstance(v, str) and v:
+                    urls.append((card.get("code", "?"), key, v))
+        if not urls:
+            self._add_log("ℹ️ 无卡图 URL，导出后卡图将为空")
+            return
+        checked = set()
+        for code, key, url in urls:
+            if url in checked:
+                continue
+            checked.add(url)
+            if url.startswith("file://"):
+                self._add_log(f"⚠️ [{code}] {key} 为本地 file:// 链接，arkham.build 无法访问，请先上传图床")
+                continue
+            if not url.startswith(("http://", "https://")):
+                self._add_log(f"⚠️ [{code}] {key} 非 http(s) 链接: {url}")
+                continue
+            try:
+                resp = requests.head(url, timeout=5, allow_redirects=True)
+                if resp.status_code >= 400:
+                    self._add_log(f"⚠️ [{code}] {key} 不可访问 (HTTP {resp.status_code}): {url}")
+            except Exception:
+                self._add_log(f"⚠️ [{code}] {key} 校验失败（可能网络受限）: {url}")
+
+    def export_to_arkhambuild(self, output_path: str = None, export_avif: bool = True) -> Dict[str, Any]:
+        """导出为 arkham.build 自定义内容 JSON（code=build_code，pack_code=slug）
+
+        Args:
+            output_path: 输出文件路径，不指定则自动生成
+            export_avif: 是否同时导出 AVIF 卡图（默认 True）
+        """
+        with export_lock:
+            self.logs = []
+            try:
+                output_path = output_path or self._generate_output_path()
+                state = BuildExport(output_path)
+                result = self.export_to_arkhamdb(output_path, use_build_code=True, incremental=state)
+                if result.get("success") and export_avif:
+                    try:
+                        avif = export_images(self, state=state)
+                    except Exception as exc:
+                        raise ValueError(f'JSON 已就绪，卡图未全部导出。请修复后再次导出以重试。{exc}') from exc
+                    result.update(avif=avif, avif_files=avif["saved_files"], logs=self.logs.copy())
+                return result
+            except Exception as exc:
+                self._add_log(f"导出失败：{exc}")
+                return {"success": False, "error": str(exc), "logs": self.logs.copy()}
+
+    def regenerate_build_codes(self) -> Dict[str, Any]:
+        """按 slug + 现有 card_number 重新生成所有卡的 build_code 并回写 .card
+
+        用于内容包改了 slug 后，把已有 build_code 刷新为 `:<slug>:<NNN>`。
+        """
+        try:
+            self.logs = []
+            slug = self._get_pack_code(True)
+            cards = self.content_package.get("cards", [])
+            self._add_log(f"开始按 slug={slug} 重新生成 build_code...")
+            self._prepare_build_codes(cards, slug, force=True)
+            self._add_log(f"完成，共处理 {len(cards)} 张卡")
+            return {"success": True, "logs": self.logs}
+        except Exception as e:
+            self._add_log(f"重新生成 build_code 失败: {e}")
+            return {"success": False, "error": str(e), "logs": self.logs}
+
+    def export_avif_cards(self, output_dir: str = 'avif_cards', quality: int = 90) -> Dict[str, Any]:
+        """按 slug 生成有变化或缺失的 AVIF 卡图。"""
+        with export_lock:
+            self.logs = []
+            try:
+                result = export_images(self, output_dir=output_dir, quality=quality)
+                return {**result, "logs": self.logs.copy()}
+            except Exception as exc:
+                self._add_log(f"导出 AVIF 失败：{exc}")
+                return {"success": False, "error": str(exc), "logs": self.logs.copy()}
+
+    def _generate_output_path(self, use_build_code: bool = True) -> str:
         """生成输出文件路径"""
         pack_name = self.content_package.get("meta", {}).get("name", "Unknown")
         safe_name = "".join(c for c in pack_name if c.isalnum() or c in (' ', '-', '_')).strip()
-        return self.workspace_manager._get_absolute_path(f"ContentPackage/{safe_name}_arkhambuild.json")
+        suffix = 'arkhambuild' if use_build_code else 'arkhamdb'
+        return self.workspace_manager._get_absolute_path(f"ContentPackage/{safe_name}_{suffix}.json")
 
     def _save_arkhamdb_file(self, data: Dict[str, Any], output_path: str) -> None:
         """保存ArkhamDB格式文件"""

@@ -15,6 +15,7 @@ from flask import Flask, jsonify, request, send_from_directory, Response
 
 from bin.config_directory_manager import config_dir_manager
 from bin.file_manager import QuickStart
+from bin.card_templates import TemplateStore, TemplateError
 from bin.gitHub_image import GitHubImageHost
 from bin.logger import logger_manager
 from bin.workspace_manager import WorkspaceManager, ScanProgressTracker
@@ -215,6 +216,91 @@ def get_or_create_github_host():
 
 # ================= 快速开始相关接口 =================
 
+def _select_directory_with_tkinter(timeout: int = 300) -> Optional[str]:
+    """通过 tkinter 打开目录选择对话框。
+
+    无图形环境、未安装 Tk 共享库或对话框异常时抛出异常，由调用方降级到其他方式。
+    """
+    import tkinter as tk
+    from tkinter import filedialog
+
+    result_queue = queue.Queue()
+
+    def worker():
+        root = None
+        try:
+            root = tk.Tk()
+            root.withdraw()
+            root.lift()
+            root.attributes("-topmost", True)
+            directory = filedialog.askdirectory(
+                title="请选择目录 (调试模式)",
+                initialdir=os.getcwd()
+            )
+            result_queue.put(('success', directory))
+        except Exception as e:
+            logger_manager.exception("tkinter 目录选择对话框出错")
+            result_queue.put(('error', f"{type(e).__name__}: {e}"))
+        finally:
+            try:
+                if root is not None:
+                    root.destroy()
+            except Exception:
+                pass
+
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+    thread.join(timeout=timeout)
+
+    if thread.is_alive():
+        raise TimeoutError("操作超时，请重试")
+
+    try:
+        status, result = result_queue.get_nowait()
+    except queue.Empty:
+        raise RuntimeError("未能获取选择结果")
+
+    if status != 'success':
+        raise RuntimeError(result)
+    return result or None
+
+
+def _select_directory_with_zenity(timeout: int = 300) -> Optional[str]:
+    """通过 zenity 打开系统目录选择对话框（Linux 桌面回退方案）。"""
+    import shutil
+    import subprocess
+
+    zenity = shutil.which('zenity')
+    if not zenity:
+        raise RuntimeError("zenity 未安装")
+
+    initial_dir = os.getcwd().rstrip(os.sep) + os.sep
+    command = [
+        zenity,
+        '--file-selection',
+        '--directory',
+        '--title=请选择工作目录',
+        f'--filename={initial_dir}',
+    ]
+
+    try:
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=timeout
+        )
+    except subprocess.TimeoutExpired:
+        raise TimeoutError("操作超时，请重试")
+
+    # zenity 退出码：0=确认，1=取消/关闭，5=超时
+    if completed.returncode == 0:
+        return completed.stdout.strip() or None
+    if completed.returncode in (1, 5):
+        return None
+    raise RuntimeError(completed.stderr.strip() or f"zenity 退出码 {completed.returncode}")
+
+
 @app.route('/api/select-directory', methods=['GET'])
 @handle_api_error
 def api_select_directory():
@@ -282,9 +368,7 @@ def api_select_directory():
         selected_dir = result[0] if result and len(result) > 0 else None
         return _handle_directory_selection(selected_dir)
     else:
-        # --- server 模式 (回退到 tkinter) ---
-        logger_manager.debug("使用 tkinter 模式打开目录选择对话框")
-
+        # --- server 模式：优先 tkinter，失败后回退 zenity ---
         if not selection_lock.acquire(blocking=False):
             logger_manager.warning("目录选择操作已在进行中")
             return jsonify(create_response(
@@ -293,45 +377,35 @@ def api_select_directory():
             )), 409
         try:
             is_selecting = True
-            result_queue = queue.Queue()
-
-            def worker():
-                import tkinter as tk
-                from tkinter import filedialog
-                root = tk.Tk()
-                root.withdraw()
-                root.lift()
-                root.attributes("-topmost", True)
-                try:
-                    directory = filedialog.askdirectory(
-                        title="请选择目录 (调试模式)",
-                        initialdir=os.getcwd()
-                    )
-                    result_queue.put(('success', directory))
-                except Exception as e:
-                    logger_manager.exception("tkinter 目录选择对话框出错")
-                    result_queue.put(('error', str(e)))
-                finally:
-                    root.destroy()
-
-            thread = threading.Thread(target=worker, daemon=True)
-            thread.start()
-            thread.join(timeout=300)
-
-            if thread.is_alive():
-                logger_manager.error("目录选择操作超时")
-                return jsonify(create_response(code=1002, msg="操作超时，请重试")), 408
+            selected_dir = None
 
             try:
-                status, result = result_queue.get_nowait()
-                if status == 'success':
-                    return _handle_directory_selection(result)
-                else:
-                    logger_manager.error(f"选择目录时出错: {result}")
-                    return jsonify(create_response(code=1004, msg=f"选择目录时出错: {result}")), 500
-            except queue.Empty:
-                logger_manager.error("未能获取选择结果")
-                return jsonify(create_response(code=1005, msg="未能获取选择结果")), 500
+                logger_manager.debug("使用 tkinter 模式打开目录选择对话框")
+                selected_dir = _select_directory_with_tkinter()
+            except TimeoutError:
+                logger_manager.error("目录选择操作超时")
+                return jsonify(create_response(code=1002, msg="操作超时，请重试")), 408
+            except Exception as tk_error:
+                logger_manager.warning(
+                    f"tkinter 目录选择不可用，尝试 zenity: {type(tk_error).__name__}: {tk_error}"
+                )
+                try:
+                    logger_manager.debug("使用 zenity 模式打开目录选择对话框")
+                    selected_dir = _select_directory_with_zenity()
+                except TimeoutError:
+                    logger_manager.error("目录选择操作超时")
+                    return jsonify(create_response(code=1002, msg="操作超时，请重试")), 408
+                except Exception as zenity_error:
+                    logger_manager.exception(f"zenity 目录选择失败: {zenity_error}")
+                    return jsonify(create_response(
+                        code=1004,
+                        msg=(
+                            "当前环境无法打开目录选择对话框 "
+                            f"(tkinter: {tk_error}; zenity: {zenity_error})"
+                        )
+                    )), 500
+
+            return _handle_directory_selection(selected_dir)
         finally:
             is_selecting = False
             selection_lock.release()
@@ -663,6 +737,29 @@ def create_directory():
         )), 500
 
 
+@app.route('/api/card-templates', methods=['GET', 'POST'])
+@app.route('/api/card-templates/<key>', methods=['GET', 'PUT', 'DELETE'])
+@handle_api_error
+def card_templates(key=None):
+    error = check_workspace()
+    if error:
+        return error
+    try:
+        store = TemplateStore(current_workspace.workspace_path)
+        if request.method == 'GET':
+            result = store.read(key) if key else store.catalog()
+        elif request.method == 'DELETE':
+            result = store.delete(key, request.args.get('revision'))
+        else:
+            data = request.get_json()
+            if not isinstance(data, dict):
+                raise TemplateError('模板数据无效')
+            result = store.save(data, key)
+        return jsonify(create_response(data=result))
+    except TemplateError as exc:
+        return jsonify(create_response(code=3020, msg=str(exc))), 400
+
+
 @app.route('/api/create-file', methods=['POST'])
 @handle_api_error
 def create_file():
@@ -684,6 +781,12 @@ def create_file():
 
     logger_manager.info(f"创建文件: {file_name}, parent: {parent_path}")
 
+    if not isinstance(file_name, str) or not file_name.strip() or any(ch in file_name for ch in ('/', '\\', '\0')):
+        return jsonify(create_response(code=3006, msg="文件名称无效")), 400
+    if file_name.lower().endswith('.card'):
+        path = current_workspace._get_absolute_path(os.path.join(parent_path or '', file_name))
+        if os.path.exists(path):
+            return jsonify(create_response(code=3007, msg="同名卡牌已存在，请使用其他名称")), 400
     success = current_workspace.create_file(file_name, content, parent_path)
 
     if success:
@@ -909,6 +1012,15 @@ def get_status():
 
 # ================= 卡牌生成相关接口 =================
 
+def _preview_rgb(image):
+    # JPEG 不支持透明通道，未放置插画的区域按白纸显示。
+    if image.mode == 'RGBA':
+        paper = Image.new('RGB', image.size, 'white')
+        paper.paste(image, mask=image.getchannel('A'))
+        return paper
+    return image.convert('RGB')
+
+
 @app.route('/api/generate-card', methods=['POST'])
 @handle_api_error
 def generate_card():
@@ -938,7 +1050,8 @@ def generate_card():
     card_image = None
     back_image = None
 
-    if version == "2.0":
+    thumbnail = data.get('thumbnail') is True
+    if version == "2.0" and not thumbnail:
         logger_manager.debug("生成双面卡牌")
         # 双面卡牌处理
         double_sided_result = current_workspace.generate_double_sided_card_image(json_data)
@@ -959,7 +1072,7 @@ def generate_card():
         logger_manager.debug("生成单面卡牌")
         # 单面卡牌处理
         card = current_workspace.generate_card_image(json_data)
-        card_image = card.image
+        card_image = card.image if card else None
 
         # 判断是否为勘误模式
         if os.environ.get('APP_MODE', 'normal') == 'check':
@@ -1006,8 +1119,10 @@ def generate_card():
     import base64
 
     img_buffer = io.BytesIO()
-    card_image = card_image.convert('RGB')
-    card_image.save(img_buffer, format='JPEG', quality=95)
+    card_image = _preview_rgb(card_image)
+    if thumbnail:
+        card_image.thumbnail((320, 360))
+    card_image.save(img_buffer, format='JPEG', quality=85 if thumbnail else 95)
     img_str = base64.b64encode(img_buffer.getvalue()).decode()
 
     # 构建响应数据
@@ -1019,7 +1134,7 @@ def generate_card():
     # 如果有背面图片，也转换为base64并添加到响应中
     if back_image is not None:
         back_buffer = io.BytesIO()
-        back_image = back_image.convert('RGB')
+        back_image = _preview_rgb(back_image)
         back_image.save(back_buffer, format='JPEG', quality=95)
         back_str = base64.b64encode(back_buffer.getvalue()).decode()
         response_data["back_image"] = f"data:image/jpeg;base64,{back_str}"
@@ -1921,6 +2036,161 @@ def export_content_package_to_arkhamdb():
         )), 500
 
 
+@app.route('/api/workspace/repair-paths', methods=['POST'])
+@handle_api_error
+def repair_workspace_paths():
+    """扫描工作区，把 .card 里失效的路径引用按同名文件重新定位
+
+    用于在工作区外（资源管理器）挪动/重命名文件之后。
+    """
+    error_response = check_workspace()
+    if error_response:
+        return error_response
+
+    result = current_workspace.repair_workspace_path_refs()
+    return jsonify(create_response(
+        msg=result.get("logs", ["完成"])[0] if result.get("logs") else "完成",
+        data={
+            "fixed_files": result.get("fixed_files", 0),
+            "fixed_refs": result.get("fixed_refs", 0),
+            "unresolved": result.get("unresolved", []),
+            "logs": result.get("logs", []),
+        }
+    ))
+
+
+@app.route('/api/content-package/export-arkhambuild', methods=['POST'])
+@handle_api_error
+def export_content_package_to_arkhambuild():
+    """导出内容包到 arkham.build 自定义内容 JSON 格式"""
+    error_response = check_workspace()
+    if error_response:
+        return error_response
+
+    data = request.get_json()
+    if not data or 'package_path' not in data:
+        return jsonify(create_response(
+            code=14003,
+            msg="请提供内容包文件路径"
+        )), 400
+
+    package_path = data['package_path']
+    output_path = data.get('output_path')  # 可选的输出路径
+    # 只导出 JSON（不导出卡图）：前端勾选「只导出 JSON」时为 False
+    export_avif = data.get('export_avif', True)
+
+    logger_manager.info(f"导出内容包到arkham.build: {package_path} (export_avif={export_avif})")
+
+    # 调用工作空间的导出方法
+    result = current_workspace.export_content_package_to_arkhambuild(
+        package_path, output_path, export_avif=bool(export_avif))
+
+    if result.get("success"):
+        logger_manager.info(f"内容包导出arkham.build成功: {package_path}")
+        return jsonify(create_response(
+            msg="内容包导出arkham.build自定义内容成功",
+            data={
+                "arkhamdb_data": result.get("arkhamdb_data"),
+                "output_path": result.get("output_path"),
+                "avif_files": result.get("avif_files", []),
+                "json_stats": result.get("json_stats"),
+                "image_stats": result.get("avif"),
+                "failed_cards": result.get("failed_cards", []),
+                "logs": result.get("logs", [])
+            }
+        ))
+    else:
+        logger_manager.error(f"内容包导出arkham.build失败: {result.get('error', 'Unknown error')}")
+        return jsonify(create_response(
+            code=14004,
+            msg=result.get("error", "内容包导出arkham.build自定义内容失败"),
+            data={"logs": result.get("logs", [])}
+        )), 500
+
+
+@app.route('/api/content-package/export-avif', methods=['POST'])
+@handle_api_error
+def export_content_package_avif():
+    """按 slug 增量导出内容包卡图为 AVIF（供 ArkhamHorror 卡图服务使用）"""
+    error_response = check_workspace()
+    if error_response:
+        return error_response
+
+    data = request.get_json()
+    if not data or 'package_path' not in data:
+        return jsonify(create_response(
+            code=14003,
+            msg="请提供内容包文件路径"
+        )), 400
+
+    package_path = data['package_path']
+    output_dir = data.get('output_dir', 'avif_cards')
+
+    logger_manager.info(f"导出内容包AVIF: {package_path} -> {output_dir}")
+
+    result = current_workspace.export_content_package_avif(package_path, output_dir)
+
+    if result.get("success"):
+        logger_manager.info(f"内容包导出AVIF成功: {package_path}")
+        return jsonify(create_response(
+            msg="内容包导出AVIF成功",
+            data={
+                "saved_files": result.get("saved_files", []),
+                "output_dir": result.get("output_dir"),
+                "rendered": result.get("rendered"),
+                "reused": result.get("reused"),
+                "logs": result.get("logs", [])
+            }
+        ))
+    else:
+        logger_manager.error(f"内容包导出AVIF失败: {result.get('error', 'Unknown error')}")
+        return jsonify(create_response(
+            code=14004,
+            msg=result.get("error", "内容包导出AVIF失败"),
+            data={"logs": result.get("logs", [])}
+        )), 500
+
+
+@app.route('/api/content-package/packages-for-card', methods=['GET'])
+@handle_api_error
+def get_packages_for_card():
+    """查询某张卡牌属于哪些内容包"""
+    error_response = check_workspace()
+    if error_response:
+        return error_response
+
+    filename = request.args.get('filename', '').strip()
+    if not filename:
+        return jsonify(create_response(code=14003, msg="请提供卡牌文件名")), 400
+
+    packages = current_workspace.find_packages_for_card(filename)
+    return jsonify(create_response(msg="ok", data={"packages": packages}))
+
+
+@app.route('/api/content-package/regenerate-build-codes', methods=['POST'])
+@handle_api_error
+def regenerate_build_codes():
+    """按 slug + 现有 card_number 重新生成内容包所有卡的 build_code"""
+    error_response = check_workspace()
+    if error_response:
+        return error_response
+
+    data = request.get_json()
+    if not data or 'package_path' not in data:
+        return jsonify(create_response(code=14003, msg="请提供内容包文件路径")), 400
+
+    package_path = data['package_path']
+    result = current_workspace.regenerate_content_package_build_codes(package_path)
+    if result.get("success"):
+        return jsonify(create_response(msg="build_code 已刷新", data={"logs": result.get("logs", [])}))
+    else:
+        return jsonify(create_response(
+            code=14004,
+            msg=result.get("error", "重新生成 build_code 失败"),
+            data={"logs": result.get("logs", [])}
+        )), 500
+
+
 @app.route('/api/content-package/generate-numbering-plan', methods=['POST'])
 @handle_api_error
 def generate_card_numbering_plan():
@@ -2677,6 +2947,27 @@ def internal_error(error):
 
 # ================= 主程序入口 =================
 
+def init_workspace_from_env():
+    """容器化部署：根据 ARKHAM_WORKSPACE 环境变量自动打开工作区。"""
+    global current_workspace
+
+    directory = os.environ.get('ARKHAM_WORKSPACE', '').strip()
+    if not directory:
+        return
+
+    directory = os.path.abspath(os.path.expanduser(directory))
+    if not os.path.isdir(directory):
+        logger_manager.error(f"[启动] ARKHAM_WORKSPACE 目录不存在，跳过自动打开: {directory}")
+        return
+
+    try:
+        current_workspace = WorkspaceManager(directory)
+        quick_start.add_recent_directory(directory)
+        logger_manager.info(f"[启动] 已自动打开工作区: {directory}")
+    except Exception as e:
+        logger_manager.exception(f"[启动] 自动打开工作区失败: {directory}: {e}")
+
+
 if __name__ == '__main__':
     # 设置控制台编码为UTF-8
     if sys.platform == 'win32':
@@ -2686,12 +2977,19 @@ if __name__ == '__main__':
     sys.stdout.reconfigure(line_buffering=True, encoding='utf-8')
     sys.stderr.reconfigure(line_buffering=True, encoding='utf-8')
 
+    # 允许通过环境变量覆盖监听地址/端口/调试模式（容器部署使用）
+    host = os.environ.get('ARKHAM_HOST', '127.0.0.1')
+    port = int(os.environ.get('ARKHAM_PORT', '5000'))
+    debug = os.environ.get('ARKHAM_DEBUG', 'true').strip().lower() in ('1', 'true', 'yes', 'on')
+
+    init_workspace_from_env()
+
     logger_manager.info("启动Flask服务...")
-    logger_manager.info("Host: 127.0.0.1, Port: 5000, Debug: True")
+    logger_manager.info(f"Host: {host}, Port: {port}, Debug: {debug}")
 
     app.run(
-        host='127.0.0.1',
-        port=5000,
-        debug=True,
+        host=host,
+        port=port,
+        debug=debug,
         threaded=True
     )
