@@ -8,16 +8,19 @@ from datetime import datetime
 
 from bin.card2arkhamdb import Card2ArkhamDBConverter
 from bin import card_numbering
+from bin.card_icons import IconStore, read_svg, png_url
 from bin.incremental_export import BuildExport, JSON_VERSION, digest, export_lock, export_images
 from bin.pnp_exporter import PNPExporter
-from bin.tts_script_generator import TtsScriptGenerator
+from bin.tts_script_generator import TtsScriptGenerator, card_description
+from bin.card_translations import localized_card
+from bin.package_layout import resolve_layout, LAYOUT_FIELDS
 
 
 
 class ContentPackageManager:
     """内容包管理类，负责处理内容包的导出功能"""
 
-    def __init__(self, content_package_data: Dict[str, Any], workspace_manager):
+    def __init__(self, content_package_data: Dict[str, Any], workspace_manager, package_path=None):
         """
         初始化内容包管理器
 
@@ -27,13 +30,18 @@ class ContentPackageManager:
         """
         self.content_package = content_package_data
         self.workspace_manager = workspace_manager
+        self.package_path = package_path
+        self._index_entries()
         self.logs = []  # 日志记录
-        self.tts_generator = TtsScriptGenerator(workspace_manager=self.workspace_manager)
+        self.reference_overrides = {}
+        self.tts_generator = TtsScriptGenerator(workspace_manager=self.workspace_manager,
+                                                 card_reader=self._read_tts_card)
 
         # 卡牌类型标签映射
         self.card_type_tags = {
             "调查员": ["Investigator", "PlayerCard"],
             "调查员小卡": ["PlayerCard"],
+            "遭遇小卡": ["ScenarioCard"],
             "调查员背面": ["Investigator", "PlayerCard"],
             "定制卡": ["PlayerCard"],
             "大画-技能卡": ["PlayerCard"],
@@ -79,7 +87,33 @@ class ContentPackageManager:
             self._add_log(f"读取模板文件失败 {template_name}: {e}")
             return {}
 
-    def _read_card_json(self, card_filename: str) -> Optional[Dict[str, Any]]:
+    def _index_entries(self):
+        self.entries = {entry['filename']: (entry, i)
+                        for i, entry in enumerate(self.content_package.get('cards') or [], 1)
+                        if entry.get('filename')}
+
+    def resolve_card(self, filename, source, language=None):
+        entry, position = self.entries[filename]
+        meta = self.content_package.get('meta') or {}
+        card = localized_card(source, language or meta.get('language'), force=bool(language))
+        return resolve_layout(card, entry, meta, position)
+
+    def _read_card_json(self, card_filename):
+        source = self._read_source(card_filename)
+        if source and card_filename in self.entries:
+            return self.resolve_card(card_filename, source)
+        return source
+
+    def _read_tts_card(self, filename):
+        """旧卡缺失脚本 ID 时，让签名引用与实体卡获得同一 ID，不改写原稿。"""
+        card = self._read_card_json(filename)
+        if card:
+            sid = (self.tts_generator.extract_script_id_from_card_json(card) or
+                   uuid.uuid5(uuid.NAMESPACE_URL, filename).hex[:8].upper())
+            card = {**card, 'tts_config': {**(card.get('tts_config') or {}), 'script_id': sid}}
+        return card
+
+    def _read_source(self, card_filename: str) -> Optional[Dict[str, Any]]:
         """读取卡牌JSON信息"""
         try:
             # 确保路径在工作空间内
@@ -87,6 +121,8 @@ class ContentPackageManager:
                 self._add_log(f"卡牌路径不在工作空间内: {card_filename}")
                 return None
 
+            if card_filename in self.reference_overrides:
+                return self.reference_overrides[card_filename]
             card_path = self.workspace_manager._get_absolute_path(card_filename)
 
             if not os.path.exists(card_path):
@@ -157,13 +193,15 @@ class ContentPackageManager:
                         self._add_log(f"跳过卡牌 {i + 1}: 缺少图片URL（需要本地图片或云端图片）")
                         continue
 
+                    if card_info.get('layout_image_dirty'):
+                        self._add_log(f"编排变动后尚未更新卡图，沿用现有地址：{card_info.get('filename')}")
                     # 读取卡牌JSON信息
                     card_filename = card_info.get("filename", "")
                     if not card_filename:
                         self._add_log(f"跳过卡牌 {i + 1}: 缺少文件名")
                         continue
 
-                    card_data = self._read_card_json(card_filename)
+                    card_data = self._read_tts_card(card_filename)
                     if not card_data:
                         self._add_log(f"跳过卡牌 {i + 1}: 无法读取卡牌数据")
                         continue
@@ -172,6 +210,9 @@ class ContentPackageManager:
                     card_object = self._create_card_object(card_data, front_url, back_url, i + 1)
                     if card_object:
                         contained_objects.append(card_object)
+                        copies = max(1, min(999, int(card_data.get('quantity') or 1)))
+                        for _ in range(1, copies):
+                            contained_objects.append({**card_object, 'GUID': self._generate_guid()})
 
                         # 记录图片类型
                         image_type = "云端图片" if front_url.startswith('http') else "本地图片"
@@ -229,7 +270,7 @@ class ContentPackageManager:
             # 选择模板
             if is_investigator:
                 template_name = "Investigator.json"
-            elif card_type == '调查员小卡':
+            elif card_type in ('调查员小卡', '遭遇小卡'):
                 template_name = "InvestigatorMini.json"
             elif is_act_card:
                 template_name = "Act.json"
@@ -249,7 +290,7 @@ class ContentPackageManager:
 
             # 设置卡牌信息
             card_name = self._clean_name(card_data.get("name", ""))
-            card_subtitle = card_data.get("subtitle", "")
+            card_subtitle = card_description(card_data)
 
             template["GUID"] = guid
             template["Nickname"] = card_name
@@ -805,7 +846,7 @@ class ContentPackageManager:
 
     def _prepare_build_codes(self, cards: List[Dict[str, Any]], slug: str, force: bool = False,
                              incremental: Optional[BuildExport] = None) -> Dict[str, str]:
-        """arkham.build 链路：为缺失 build_code 的卡自动生成 :slug:NNN 并回写
+        """arkham.build 链路：解析包内 build_code，不修改源卡
 
         Args:
             force: True 时覆盖已有 build_code（按 slug + 现有 card_number 重算）
@@ -830,18 +871,13 @@ class ContentPackageManager:
             if force or not build_code:
                 n = self._extract_card_number_int(card_data) or (i + 1)
                 build_code = self._format_build_code(slug, n)
+                if card_data.get('type') == '调查员小卡':
+                    build_code += 'm'
                 card_data["build_code"] = build_code
-                try:
-                    saved = self.workspace_manager.save_file_content(
-                        filename, json.dumps(card_data, ensure_ascii=False, indent=2)
-                    )
-                    if saved is False:
-                        raise ValueError(f"保存 {filename} 失败")
-                    self._add_log(f"{'刷新' if force else '自动生成'} build_code: {filename} -> {build_code}")
-                except Exception as e:
-                    if incremental:
-                        raise
-                    self._add_log(f"回写 build_code 失败 {filename}: {e}")
+            if force:
+                if build_code in seen:
+                    raise ValueError(f"编号 {build_code} 重复：{seen[build_code]} 和 {filename}")
+                card_meta.setdefault('layout', {})['build_code'] = build_code
             if incremental:
                 if build_code in seen:
                     raise ValueError(f"编号 {build_code} 重复：{seen[build_code]} 和 {filename}")
@@ -920,7 +956,7 @@ class ContentPackageManager:
                 return {"success": False, "error": str(exc), "logs": self.logs.copy()}
 
     def regenerate_build_codes(self) -> Dict[str, Any]:
-        """按 slug + 现有 card_number 重新生成所有卡的 build_code 并回写 .card
+        """按 slug + 现有 card_number 重新生成所有卡的 build_code 并保存到包内
 
         用于内容包改了 slug 后，把已有 build_code 刷新为 `:<slug>:<NNN>`。
         """
@@ -929,7 +965,10 @@ class ContentPackageManager:
             slug = self._get_pack_code(True)
             cards = self.content_package.get("cards", [])
             self._add_log(f"开始按 slug={slug} 重新生成 build_code...")
+            from copy import deepcopy
+            cards = deepcopy(cards)
             self._prepare_build_codes(cards, slug, force=True)
+            self._persist_entries(cards)
             self._add_log(f"完成，共处理 {len(cards)} 张卡")
             return {"success": True, "logs": self.logs}
         except Exception as e:
@@ -971,7 +1010,7 @@ class ContentPackageManager:
             self._add_log("开始获取内容包中的遭遇组...")
 
             encounter_groups = {}  # 使用字典来去重，key为遭遇组名称
-            encounter_groups_dir = self.workspace_manager.config.get('encounter_groups_dir', 'encounter_groups')
+            icons = IconStore(self.workspace_manager)
 
             # 遍历内容包中的所有卡牌
             cards = self.content_package.get("cards", [])
@@ -998,13 +1037,20 @@ class ContentPackageManager:
                         continue
 
                     # 获取遭遇组图片的base64数据
-                    encounter_group_base64 = self._get_encounter_group_base64(encounter_group)
+                    path = icons.resolve('encounter', {'encounter_group': encounter_group})
+                    relative = icons.key(path) if path else ''
+                    encounter_group_base64 = ''
+                    if path:
+                        if path.suffix.lower() == '.svg':
+                            encounter_group_base64 = png_url(read_svg(path))
+                        else:
+                            encounter_group_base64 = self.workspace_manager.get_image_as_base64(relative)
 
                     # 添加到结果中
                     encounter_groups[encounter_group] = {
                         "name": encounter_group,
                         "base64": encounter_group_base64,
-                        "relative_path": os.path.join(encounter_groups_dir, encounter_group + '.png')
+                        "relative_path": relative
                     }
 
                     self._add_log(f"找到遭遇组: {encounter_group}")
@@ -1023,52 +1069,13 @@ class ContentPackageManager:
             self._add_log(f"获取遭遇组失败: {e}")
             return []
 
-    def _get_encounter_group_base64(self, encounter_group: str) -> str:
-        """
-        获取遭遇组图片的base64数据
-
-        Args:
-            encounter_group: 遭遇组名称
-
-        Returns:
-            str: base64图片数据，失败时返回空字符串
-        """
-        try:
-            # 获取遭遇组图片路径（参考workspace_manager.py中的逻辑）
-            encounter_groups_dir = self.workspace_manager.config.get('encounter_groups_dir', 'encounter_groups')
-            encounter_group_picture_path = self.workspace_manager._get_absolute_path(
-                os.path.join(encounter_groups_dir, encounter_group + '.png')
-            )
-
-            self._add_log(f"查找遭遇组图片: {encounter_group_picture_path}")
-
-            # 检查文件是否存在
-            if not os.path.exists(encounter_group_picture_path):
-                self._add_log(f"遭遇组图片不存在: {encounter_group}")
-                return ""
-
-            # 读取图片并转换为base64
-            image_data = self.workspace_manager.get_image_as_base64(
-                os.path.join(encounter_groups_dir, encounter_group + '.png')
-            )
-
-            if image_data:
-                self._add_log(f"成功读取遭遇组图片: {encounter_group}")
-            else:
-                self._add_log(f"读取遭遇组图片失败: {encounter_group}")
-
-            return image_data or ""
-
-        except Exception as e:
-            self._add_log(f"获取遭遇组图片base64失败 {encounter_group}: {e}")
-            return ""
-
     def generate_card_numbering_plan(
             self,
             no_encounter_position: str = 'before',
             start_number: int = 1,
             footer_copyright: str = '',
-            footer_icon_path: str = ''
+            footer_icon_path: str = '',
+            sort_options=None
     ) -> Dict[str, Any]:
         """
         生成卡牌编号方案
@@ -1101,6 +1108,7 @@ class ContentPackageManager:
 
             self._add_log(f"找到 {len(cards)} 张卡牌")
 
+            keys, _, _ = card_numbering.parse_sort(sort_options)
             # 读取所有卡牌数据
             cards_data = []
             for card_meta in cards:
@@ -1110,15 +1118,40 @@ class ContentPackageManager:
 
                 card_data = self._read_card_json(filename)
                 if card_data:
-                    # 合并元数据
+                    # 编排只看正面字段，避免预览时把全包插画和背面常驻内存。
+                    card_data.pop('picture_base64', None)
+                    card_data.pop('back', None)
                     card_data['filename'] = filename
                     cards_data.append(card_data)
+                else:
+                    raise ValueError(f'无法读取 {filename}，请先检查卡牌文件')
+
+            if 'created' in keys:
+                paths = [self.workspace_manager._get_absolute_path(c['filename']) for c in cards_data]
+                times = card_numbering.file_birth_times(paths)
+                for card, path in zip(cards_data, paths):
+                    stamp = times.get(path)
+                    if stamp is not None:
+                        card['creation_source'] = 'file'
+                    else:
+                        stamp = card_numbering.stored_creation_time(card.get('created_at'))
+                        card['creation_source'] = 'card' if stamp is not None else 'unknown'
+                    card['file_created'] = stamp
 
             self._add_log(f"成功读取 {len(cards_data)} 张卡牌数据")
 
             # 获取遭遇组列表
             encounter_sets = self.content_package.get('encounter_sets', [])
             self._add_log(f"找到 {len(encounter_sets)} 个遭遇组")
+
+            # 草稿新增的遭遇组尚未写入 encounter_sets，也要参与排序。
+            encounter_sets = list(encounter_sets)
+            names = {item['name'] for item in encounter_sets}
+            for card in cards_data:
+                group = card.get('encounter_group')
+                if group and group not in names:
+                    names.add(group)
+                    encounter_sets.append({'name': group, 'order': len(encounter_sets)})
 
             # 生成编号方案
             numbering_plan = card_numbering.generate_numbering_plan(
@@ -1127,7 +1160,8 @@ class ContentPackageManager:
                 no_encounter_position=no_encounter_position,
                 start_number=start_number,
                 footer_copyright=footer_copyright,
-                footer_icon_path=footer_icon_path
+                footer_icon_path=footer_icon_path,
+                sort_options=sort_options
             )
 
             self._add_log(f"成功生成编号方案，共 {len(numbering_plan)} 张卡牌")
@@ -1146,87 +1180,39 @@ class ContentPackageManager:
                 'logs': self.logs
             }
 
-    def apply_card_numbering(self, numbering_plan: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """
-        应用卡牌编号方案
+    def _persist_entries(self, cards):
+        updated = {**self.content_package, 'cards': cards}
+        if self.package_path:
+            if not self.package_path.endswith('.pack'):
+                raise ValueError('编排只能保存到 .pack 文件')
+            if not self.workspace_manager.save_file_content(
+                    self.package_path, json.dumps(updated, ensure_ascii=False, indent=2)):
+                raise ValueError('内容包保存失败')
+        self.content_package.update(updated)
+        self._index_entries()
 
-        Args:
-            numbering_plan: 编号方案列表
-
-        Returns:
-            Dict: {
-                'success': bool,
-                'updated_count': int - 更新的卡牌数量,
-                'logs': List[str] - 日志信息
-            }
-        """
+    def apply_card_numbering(self, numbering_plan):
+        """兼容原编号接口，仅更新包内条目，保留未参与编号的卡和其他元数据。"""
         try:
-            self.logs = []
-            self._add_log("开始应用卡牌编号方案...")
-
-            # 创建文件名到编号方案的映射
-            plan_map = {plan['filename']: plan for plan in numbering_plan}
-
-            updated_count = 0
-
-            # 遍历所有卡牌文件并应用编号
-            for filename, plan in plan_map.items():
-                try:
-                    # 读取卡牌数据
-                    card_data = self._read_card_json(filename)
-                    if not card_data:
-                        self._add_log(f"跳过: 无法读取卡牌 {filename}")
-                        continue
-
-                    # 应用编号
-                    has_changes = False
-
-                    if 'encounter_group_number' in plan and plan['encounter_group_number']:
-                        card_data['encounter_group_number'] = plan['encounter_group_number']
-                        has_changes = True
-
-                    if 'card_number' in plan and plan['card_number']:
-                        card_data['card_number'] = plan['card_number']
-                        has_changes = True
-
-                    # 应用底部版权信息和底标图标
-                    if 'footer_copyright' in plan:
-                        card_data['footer_copyright'] = plan['footer_copyright']
-                        has_changes = True
-
-                    if 'footer_icon_path' in plan:
-                        card_data['footer_icon_path'] = plan['footer_icon_path']
-                        has_changes = True
-
-                    # 保存修改
-                    if has_changes:
-                        self.workspace_manager.save_file_content(
-                            filename,
-                            json.dumps(card_data, ensure_ascii=False, indent=2)
-                        )
-                        updated_count += 1
-                        self._add_log(
-                            f"更新成功: {filename} (编号: {plan.get('card_number')}, 遭遇组编号: {plan.get('encounter_group_number')})")
-
-                except Exception as e:
-                    self._add_log(f"更新失败: {filename} - {e}")
-                    continue
-
-            self._add_log(f"编号应用完成，共更新 {updated_count} 张卡牌")
-
-            return {
-                'success': True,
-                'updated_count': updated_count,
-                'logs': self.logs
-            }
-
-        except Exception as e:
-            self._add_log(f"应用编号方案失败: {e}")
-            return {
-                'success': False,
-                'error': str(e),
-                'logs': self.logs
-            }
+            entries = {name: entry for name, (entry, _) in self.entries.items()}
+            revised = []
+            for row in numbering_plan:
+                name = row['filename']
+                if name not in entries:
+                    raise ValueError(f'卡牌不在内容包内或重复：{name}')
+                entry = entries.pop(name)
+                layout = {**(entry.get('layout') or {}),
+                          **{k: row[k] for k in LAYOUT_FIELDS if row.get(k) is not None}}
+                if 'card_number' in row and 'build_code' not in row:
+                    layout.pop('build_code', None)
+                revised.append({**entry, 'layout': layout})
+            if not revised:
+                raise ValueError('编号方案为空')
+            self._persist_entries(revised + list(entries.values()))
+            self._add_log(f'已保存 {len(revised)} 张卡的包内编排')
+            return {'success': True, 'updated_count': len(revised), 'logs': self.logs}
+        except Exception as exc:
+            return {'success': False, 'error': str(exc), 'logs': self.logs}
 
     def export_to_pnp(
             self,
@@ -1279,7 +1265,7 @@ class ContentPackageManager:
 
             # 创建PNP导出器，传递日志回调
             pnp_exporter = PNPExporter(export_params, self.workspace_manager, task_id=task_id,
-                                       log_callback=log_callback)
+                                       log_callback=log_callback, card_reader=self._read_card_json)
 
             # 执行导出
             result = pnp_exporter.export_pnp(

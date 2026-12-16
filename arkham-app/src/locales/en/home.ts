@@ -1,4 +1,5 @@
 export default {
+  artwork: 'Artwork',
   lastCard: 'Last edited · {name}',
   resume: 'Resume {name}',
   brand: 'Card Studio',

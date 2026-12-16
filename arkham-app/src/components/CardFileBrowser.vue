@@ -406,7 +406,7 @@ watch(() => props.visible, async (visible, _, onCleanup) => {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: white;
+  color: var(--bg-2);
   font-size: 12px;
 }
 

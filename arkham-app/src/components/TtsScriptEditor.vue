@@ -1,17 +1,12 @@
 <template>
     <n-card v-if="shouldShowTtsScript" :title="$t('ttsScriptEditor.title')" size="small" class="form-card tts-card">
-        <template #header-extra>
-            <n-space align="center" size="small">
-                <!-- 收起时也能看到签名卡绑定了几张 -->
-                <n-text v-if="props.cardType === '调查员' && signatureConfig.length" depth="3" style="font-size: 12px;">
-                    {{ $t('ttsScriptEditor.investigator.signatureCardsLabel') }} {{ signatureConfig.length }}
-                </n-text>
-                <n-button text size="small" @click="ttsCollapsed = !ttsCollapsed">
-                    {{ ttsCollapsed ? $t('ttsScriptEditor.expand') : $t('ttsScriptEditor.collapse') }}
-                </n-button>
-            </n-space>
+        <template v-if="props.cardType === '调查员' && signatureConfig.length" #header-extra>
+            <n-text depth="3" style="font-size: 12px;">
+                {{ $t('ttsScriptEditor.investigator.signatureCardsLabel') }} {{ signatureConfig.length }}
+            </n-text>
         </template>
-        <n-space v-show="!ttsCollapsed" vertical size="medium">
+        <n-space vertical size="medium">
+            <slot />
             <!-- ID配置 - 所有卡牌类型都支持 -->
             <n-form-item :label="$t('ttsScriptEditor.scriptId.label')">
                 <n-space align="center">
@@ -613,8 +608,6 @@ const phaseButtonConfig = ref<PhaseButtonConfig>({
 });
 
 // 签名卡配置
-// TTS 设置默认收起（卡牌配置放前面，脚本细节按需展开）
-const ttsCollapsed = ref(true);
 const signatureConfig = ref<Array<{ path: string; name: string; count: number }>>([]);
 const showSignatureSelector = ref(false);
 

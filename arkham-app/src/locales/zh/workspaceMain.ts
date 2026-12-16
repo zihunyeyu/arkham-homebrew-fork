@@ -232,11 +232,14 @@ export default {
       confirm: '确定'
     },
     createCard: {
+      importImage: '从其他语言卡图导入',
+      blank: '新建空白卡牌',
+      other: '其他创建方式',
       title: '新建卡牌',
       label: '卡牌文件名',
-      placeholder: '请输入卡牌文件名（自动添加.card扩展名）',
+      placeholder: '输入文件名',
       cancel: '取消',
-      confirm: '确定'
+      confirm: '创建空白卡牌'
     },
     rename: {
       title: '重命名',
@@ -361,6 +364,9 @@ export default {
   },
   imagePreview: {
     title: '图片预览',
+    adjustHeight: '拖动调整预览区高度',
+    stack: '改为上下布局',
+    split: '改为左右布局',
     adjustWidth: '拖拽调整预览区宽度',
     emptyText: '选择图片进行预览',
     frontSide: '正面',

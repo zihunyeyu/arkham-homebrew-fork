@@ -1,8 +1,9 @@
+import { encounterMiniFields } from './encounterMini';
 import { addSignatureFields } from './signatureFields';
 
 export interface FieldOption {
   label: string;
-  value: string | number | null;
+  value: string | number | boolean | null;
 }
 
 export interface ShowCondition {
@@ -15,7 +16,7 @@ export interface ShowCondition {
 export interface FormField {
   key: string;
   name: string;
-  type: 'text' | 'textarea' | 'number' | 'select' | 'multi-select' | 'string-array' | 'image' | 'encounter-group-select' | 'class-selector' | 'slot-selector' | 'stat-badge' | 'cost-coin' | 'level-ring' | 'card-select' // Add new type
+  type: 'text' | 'textarea' | 'body-editor' | 'number' | 'select' | 'multi-select' | 'string-array' | 'image' | 'encounter-group-select' | 'class-selector' | 'slot-selector' | 'stat-badge' | 'cost-coin' | 'level-ring' | 'card-select' // Add new type
   layout?: 'full' | 'half' | 'third' | 'quarter';
   min?: number;
   max?: number;
@@ -27,14 +28,14 @@ export interface FormField {
   maxSize?: number;
   defaultValue?: any;
   helpText?: string;
-  statType?: 'health' | 'horror'; // For stat-badge type
+  statType?: 'health' | 'horror' | 'clue' | 'doom';
 }
 
 export interface CardTypeConfig {
   fields: FormField[];
   field_type_en?: string; // English display name
   field_type_display?: string; // Display name with emoji
-  card_category?: 'player' | 'encounter'; // Card category
+  card_category?: 'player' | 'encounter' | 'custom'; // Card category
 }
 
 // Help text
@@ -199,7 +200,7 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
       },
       {
         key: 'slots',
-        name: '🎒 Slot',
+        name: '🎒 First Slot',
         type: 'slot-selector',
         layout: 'half'
       },
@@ -273,6 +274,11 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
       },
       ...externalImageFields
     ]
+  },
+  '遭遇小卡': {
+    field_type_en: 'Encounter Mini', field_type_display: 'Encounter Mini',
+    card_category: 'encounter',
+    fields: encounterMiniFields(true)
   },
   '调查员小卡': {
     field_type_en: 'Investigator Mini',
@@ -806,6 +812,37 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
       ...externalImageFields
     ]
   },
+  '密钥卡': {
+    field_type_en: 'Key Card',
+    field_type_display: 'Key Card',
+    card_category: 'encounter',
+    fields: [
+      { key: 'build_code', name: 'Build Code', type: 'text', layout: 'half' },
+      { key: 'name', name: 'Card Name', type: 'text', layout: 'half', helpText: nameTip },
+      { key: 'subtitle', name: 'Subtitle', type: 'text', layout: 'half' },
+      { key: 'traits', name: 'Traits', type: 'string-array', layout: 'full' },
+      { key: 'body', name: 'Card Text', type: 'body-editor', layout: 'full', helpText: bodyTip },
+      { key: 'flavor', name: 'Flavor Text', type: 'textarea', layout: 'full' },
+      { key: 'encounter_group', name: 'Encounter Set', type: 'encounter-group-select', layout: 'full' },
+      {
+        key: 'share_front_picture',
+        showCondition: { field: 'is_back', value: true },
+        name: 'Use Front Illustration and Layout',
+        type: 'select',
+        layout: 'half',
+        options: [{ label: 'Shared', value: 1 }, { label: 'Independent', value: 0 }]
+      },
+      {
+        key: 'picture_base64',
+        showCondition: { field: 'share_front_picture', value: 1, operator: 'not-equals' },
+        name: 'Illustration',
+        type: 'image',
+        layout: 'full',
+        maxSize: 50 * 1024 * 1024
+      },
+      ...externalImageFields
+    ]
+  },
   '故事卡': {
     field_type_en: 'Story Card',
     field_type_display: '📖 Story Card',
@@ -1274,6 +1311,7 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
           value: false
         },
         name: '💥 Doom Threshold',
+        statType: 'doom',
         type: 'text',
         layout: 'half',
         helpText: compoundNumbersTip
@@ -1354,6 +1392,7 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
       {
         key: 'threshold',
         name: '💥 Doom Threshold',
+        statType: 'doom',
         type: 'text',
         layout: 'full'
       },
@@ -1424,6 +1463,7 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
           value: false
         },
         name: '🎯 Clue Threshold',
+        statType: 'clue',
         type: 'text',
         layout: 'half',
         helpText: compoundNumbersTip

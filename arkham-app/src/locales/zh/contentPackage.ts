@@ -22,7 +22,7 @@ export default {
       cards: '卡牌管理',
       encounters: '遭遇组',
       export: '导出设置',
-      numbering: '自动编号',
+      numbering: '包内编排',
       onlineExport: '线上导出'
     },
     sections: {
@@ -185,6 +185,8 @@ export default {
       cardsWithImages: '有图片的卡牌',
       exportStatus: '导出状态',
       canExport: '可导出',
+      outdated: '卡图待更新',
+      outdatedHint: '编排已变更。TTS 会沿用现有图片，请先在卡牌管理中更新卡图。',
       needImages: '需要生成图片',
       cardExportStatus: '卡牌导出状态',
       exportTTSItems: '导出 TTS 物品',

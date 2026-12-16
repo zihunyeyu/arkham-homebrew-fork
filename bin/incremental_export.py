@@ -7,11 +7,22 @@ import tempfile
 from pathlib import Path
 from threading import Lock
 
+from bin.card_icons import IconStore
+
 # 同一进程中不能让两次导出交错发布文件和索引。
 export_lock = Lock()
 # 改动转换规则、渲染规则时分别提升版本，避免复用旧格式。
 JSON_VERSION = 1
-IMAGE_VERSION = 1
+IMAGE_VERSION = 3  # 更新包标的原生尺寸、定位和编号间距，JSON 索引不受影响
+
+
+def needs_icon_order_refresh(side):
+    """旧渲染器按属性排序。只淘汰按原顺序渲染后会改变的缓存。"""
+    icons = side.get('submit_icon')
+    if not isinstance(icons, list) or len(icons) < 2:
+        return False
+    order = {'意志': 1, '智力': 2, '战力': 3, '敏捷': 4, '狂野': 5}
+    return any(order.get(a, 99) > order.get(b, 99) for a, b in zip(icons, icons[1:]))
 
 
 def digest(value):
@@ -166,6 +177,7 @@ def export_images(manager, output_dir='avif_cards', quality=90, state=None):
     updated = {}
     claimed = set()
     saved = []
+    icons = IconStore(workspace)
     rendered = 0
     manager._add_log(f'卡图目录：{target}')
 
@@ -189,7 +201,20 @@ def export_images(manager, output_dir='avif_cards', quality=90, state=None):
             if claimed.intersection(names):
                 raise ValueError(f'卡图编号重复：{number} ({name})')
             claimed.update(names)
-            key = digest([IMAGE_VERSION, source_hash, quality, names])
+            inputs = [IMAGE_VERSION, source_hash, quality, names]
+            if any((side.get('picture_layout') or {}).get('mode') == 'custom' for side in (card, back)):
+                inputs.append('custom-illustration-v2')
+            # 仅刷新使用旧版梦境标记的卡图。
+            if card.get('cost') == -5 or (len(names) == 3 and back.get('cost') == -5):
+                inputs.append('dreaming-cost-v3')
+            if needs_icon_order_refresh(card) or (len(names) == 3 and needs_icon_order_refresh(back)):
+                inputs.append('submit-icon-order-v1')
+            dependencies = [icons.dependencies(card)]
+            if len(names) == 3:
+                dependencies.append(icons.dependencies(back))
+            if any(dependencies):
+                inputs.append(dependencies)
+            key = digest(inputs)
             old = index.get(name)
             if isinstance(old, dict) and old.get('key') == key and isinstance(old.get('files'), dict):
                 files = old['files']

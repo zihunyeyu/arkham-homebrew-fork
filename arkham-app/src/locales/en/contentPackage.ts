@@ -22,7 +22,7 @@ export default {
       cards: 'Card Management',
       encounters: 'Encounter Sets',
       export: 'Export Settings',
-      numbering: 'Auto Numbering',
+      numbering: 'Package layout',
       onlineExport: 'Online Export'
     },
     sections: {
@@ -180,6 +180,8 @@ export default {
       cardsWithImages: 'Cards with Images',
       exportStatus: 'Export Status',
       canExport: 'Can Export',
+      outdated: 'Outdated image',
+      outdatedHint: 'Layout changed. Update images in Cards before exporting. TTS uses existing images.',
       needImages: 'Need to Generate Images',
       cardExportStatus: 'Card Export Status',
       exportTTSItems: 'Export TTS items',

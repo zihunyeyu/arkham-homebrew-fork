@@ -10,6 +10,15 @@ export interface CardFieldGroupConfig {
   default: FieldGroup[];
 }
 
+// Keep stats together within Basic even when a template defines them before traits.
+export const dialKeys = new Set([
+  'attribute', 'cost', 'level', 'health', 'horror',
+  'enemy_health', 'enemy_damage', 'enemy_damage_horror', 'attack', 'evade',
+  'shroud', 'clues', 'threshold'
+]);
+
+export const statKeys = new Set([...dialKeys, 'slots', 'slots2']);
+
 export const cardFieldGroups: CardFieldGroupConfig = {
   default: [
     {
@@ -21,6 +30,8 @@ export const cardFieldGroups: CardFieldGroupConfig = {
         'class',
         'weakness_type',
         'subtype',
+        'victory',
+        'victory_text',
         'signature_variant',
         'signature_base',
         'card_limit.default',
@@ -28,32 +39,15 @@ export const cardFieldGroups: CardFieldGroupConfig = {
         'card_back.size',
         'duplicate_of',
         'scenario_type',
+        'scenario_card.resource_name',
+        'mini_style',
         'location_type',
         'serial_number',
         'page_number',
         'is_back',
         'traits',
-        'submit_icon',
-        'shroud',
-        'clues',
-        'attribute',
-        'threshold'
-      ]
-    },
-    {
-      key: 'stats',
-      fields: [
-        'cost',
-        'level',
-        'slots',
-        'slots2',
-        'health',
-        'horror',
-        'enemy_health',
-        'enemy_damage',
-        'enemy_damage_horror',
-        'attack',
-        'evade'
+        ...statKeys,
+        'submit_icon'
       ]
     },
     {
@@ -61,18 +55,14 @@ export const cardFieldGroups: CardFieldGroupConfig = {
       fields: [
         'body',
         'flavor',
-        'victory',
-        'victory_text',
         'scenario_card.skull',
         'scenario_card.cultist',
         'scenario_card.tablet',
         'scenario_card.elder_thing',
-        'scenario_card.resource_name',
         'card_back.option',
         'card_back.other',
         'card_back.requirement',
-        'card_back.story',
-        'card_back.size'
+        'card_back.story'
       ]
     },
     {

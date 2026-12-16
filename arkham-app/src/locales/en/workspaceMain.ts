@@ -234,11 +234,14 @@ export default {
       confirm: 'OK'
     },
     createCard: {
+      importImage: 'Import from card image',
+      blank: 'New blank card',
+      other: 'Other ways to create',
       title: 'New Card',
       label: 'Card Filename',
-      placeholder: 'Please enter card filename (automatically add .card extension)',
+      placeholder: 'Enter a filename',
       cancel: 'Cancel',
-      confirm: 'OK'
+      confirm: 'Create blank card'
     },
     rename: {
       title: 'Rename',
@@ -363,6 +366,9 @@ export default {
   },
   imagePreview: {
     title: 'Image Preview',
+    adjustHeight: 'Resize preview height',
+    stack: 'Stack preview above editor',
+    split: 'Place preview beside editor',
     adjustWidth: 'Drag to adjust preview area width',
     emptyText: 'Select an image to preview',
     frontSide: 'Front',

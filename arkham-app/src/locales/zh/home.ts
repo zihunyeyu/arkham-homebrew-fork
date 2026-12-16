@@ -1,4 +1,5 @@
 export default {
+  artwork: '图源',
   lastCard: '上次编辑 · {name}',
   resume: '继续编辑「{name}」',
   brand: '卡牌设计工坊',

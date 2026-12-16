@@ -132,7 +132,7 @@ const name = ref('');
 const items = ref<TemplateSummary[]>([]);
 const search = ref('');
 const filtered = computed(() => items.value.filter(item =>
-  (item.name + ' ' + typeName(item.type, en)).toLowerCase().includes(search.value.trim().toLowerCase())));
+  (item.name + ' ' + typeName(item.type, en.value)).toLowerCase().includes(search.value.trim().toLowerCase())));
 const personal = ref<SavedTemplate>();
 const personalImage = ref('');
 const loading = ref(false);

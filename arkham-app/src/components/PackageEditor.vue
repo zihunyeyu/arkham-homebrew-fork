@@ -69,7 +69,7 @@
 
       <!-- 编辑器内容 -->
     <div class="editor-content">
-      <n-tabs v-model:value="activeTab" type="card" default-value="info" animated>
+      <n-tabs v-model:value="activeTab" :on-before-leave="beforeTabChange" type="card" default-value="info" animated>
         <!-- 基础信息标签页 -->
         <n-tab-pane name="info" :tab="$t('contentPackage.editor.tabs.info')">
           <div class="info-panel">
@@ -380,124 +380,8 @@
           </div>
         </n-tab-pane>
 
-                <!-- 自动编号标签页 -->
         <n-tab-pane name="numbering" :tab="$t('contentPackage.editor.tabs.numbering')">
-          <div class="numbering-panel">
-            <h4>{{ $t('contentPackage.numbering.title') }}</h4>
-
-            <!-- 编号配置区域 -->
-            <div class="numbering-config">
-              <n-card :title="$t('contentPackage.numbering.config.title')" :bordered="false">
-                <n-form :label-width="140">
-                  <n-form-item :label="$t('contentPackage.numbering.config.startNumber')">
-                    <n-input-number v-model:value="numberingStartNumber" :min="1" :step="1" style="width: 200px;" />
-                  </n-form-item>
-                  <n-form-item :label="$t('contentPackage.numbering.config.noEncounterPosition')">
-                    <n-radio-group v-model:value="numberingNoEncounterPosition">
-                      <n-radio-button value="before">
-                        {{ $t('contentPackage.numbering.config.positionBefore') }}
-                      </n-radio-button>
-                      <n-radio-button value="after">
-                        {{ $t('contentPackage.numbering.config.positionAfter') }}
-                      </n-radio-button>
-                    </n-radio-group>
-                  </n-form-item>
-                  <n-form-item :label="$t('contentPackage.numbering.config.footerCopyright')">
-                    <n-input v-model:value="numberingFooterCopyright" type="text"
-                      :placeholder="$t('contentPackage.numbering.config.footerCopyrightPlaceholder')"
-                      style="width: 400px;" />
-                  </n-form-item>
-                  <n-form-item :label="$t('contentPackage.numbering.config.footerIcon')">
-                    <n-select v-model:value="numberingFooterIconPath"
-                      :options="footerIconOptions"
-                      :placeholder="$t('contentPackage.numbering.config.footerIconPlaceholder')"
-                      style="width: 400px;"
-                      clearable />
-                  </n-form-item>
-                </n-form>
-
-                <template #action>
-                  <n-space>
-                    <n-button type="primary" @click="generateNumberingPlan" :loading="generatingPlan">
-                      <template #icon>
-                        <n-icon :component="ConstructOutline" />
-                      </template>
-                      {{ $t('contentPackage.numbering.actions.generatePlan') }}
-                    </n-button>
-                    <n-button type="info" @click="refreshBuildCodes" :loading="refreshingBuildCodes">
-                      <template #icon>
-                        <n-icon :component="RefreshOutline" />
-                      </template>
-                      {{ $t('contentPackage.numbering.actions.refreshBuildCode') }}
-                    </n-button>
-                  </n-space>
-                </template>
-              </n-card>
-            </div>
-
-            <!-- 编号方案预览 -->
-            <div v-if="numberingPlan.length > 0" class="numbering-preview">
-              <n-card :title="$t('contentPackage.numbering.preview.title')" :bordered="false">
-                <n-alert type="info" style="margin-bottom: 1rem;">
-                  <template #icon>
-                    <n-icon :component="InformationCircleOutline" />
-                  </template>
-                  {{ $t('contentPackage.numbering.preview.description') }}
-                </n-alert>
-
-                <div class="plan-summary">
-                  <n-descriptions :column="2" bordered style="margin-bottom: 1rem;">
-                    <n-descriptions-item :label="$t('contentPackage.numbering.preview.totalCards')">
-                      <n-tag type="info" size="small">{{ numberingPlan.length }} 张</n-tag>
-                    </n-descriptions-item>
-                    <n-descriptions-item :label="$t('contentPackage.numbering.preview.numberRange')">
-                      <n-tag type="success" size="small">
-                        {{ numberingPlan[0]?.card_number }} - {{ numberingPlan[numberingPlan.length - 1]?.card_number }}
-                      </n-tag>
-                    </n-descriptions-item>
-                  </n-descriptions>
-                </div>
-
-                <!-- 编号方案表格 -->
-                <n-scrollbar style="max-height: 400px;">
-                  <n-data-table
-                    :columns="numberingTableColumns"
-                    :data="numberingPlan"
-                    :pagination="false"
-                    :bordered="true"
-                    size="small"
-                  />
-                </n-scrollbar>
-
-                <template #action>
-                  <n-space>
-                    <n-button @click="clearNumberingPlan">
-                      {{ $t('contentPackage.numbering.actions.cancelPlan') }}
-                    </n-button>
-                    <n-button type="primary" @click="applyNumberingPlan" :loading="applyingPlan">
-                      <template #icon>
-                        <n-icon :component="SaveOutline" />
-                      </template>
-                      {{ $t('contentPackage.numbering.actions.applyPlan') }}
-                    </n-button>
-                  </n-space>
-                </template>
-              </n-card>
-            </div>
-
-            <!-- 编号日志 -->
-            <div v-if="numberingLogs.length > 0" class="numbering-logs">
-              <n-card :title="$t('contentPackage.numbering.logs.title')" :bordered="false">
-                <n-scrollbar style="max-height: 200px;">
-                  <div class="logs-container">
-                    <div v-for="(log, index) in numberingLogs" :key="index" class="log-item">
-                      <n-text>{{ log }}</n-text>
-                    </div>
-                  </div>
-                </n-scrollbar>
-              </n-card>
-            </div>
-          </div>
+          <PackageLayoutEditor ref="layoutEditor" :pack="packageData" @saved="onLayoutSaved" />
         </n-tab-pane>
 
         <!-- 线上导出标签页 -->
@@ -512,6 +396,9 @@
                 <div class="format-info">
                   <h5>{{ t('contentPackage.export.tts.title') }}</h5>
                   <p>{{ t('contentPackage.export.tts.description') }}</p>
+                  <n-text v-if="packageData.cards?.some(card => card.layout_image_dirty)" type="warning">
+                    {{ t('contentPackage.export.tts.outdatedHint') }}
+                  </n-text>
                   <details v-if="packageData.cards?.length">
                     <summary>{{ t('contentPackage.export.tts.cardExportStatus') }}</summary>
                     <div class="tts-cards-list">
@@ -1020,6 +907,7 @@
 </template>
 
 <script setup lang="ts">
+import { readPosition, remember } from '@/utils/workspaceSession';
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import {
   useMessage,
@@ -1033,7 +921,7 @@ import {
   SaveOutline,
   ImageOutline,
   OpenOutline,
-  ConstructOutline,
+
   DownloadOutline,
   CloudUploadOutline,
   CloudOutline,
@@ -1051,6 +939,8 @@ import {
 } from '@vicons/ionicons5';
 import type { ContentPackageFile, PackageType, ContentPackageCard, EncounterSet } from '@/types/content-package';
 import { getPackageTypeOptions, getLanguageOptions, getStatusOptions } from '@/types/content-package';
+import PackageLayoutEditor from './PackageLayoutEditor.vue';
+import { packageImageId } from '@/types/content-package';
 import { TtsExportService, WorkspaceService } from '@/api';
 import { CardService } from '@/api/card-service';
 import { ConfigService } from '@/api/config-service';
@@ -1106,7 +996,9 @@ const uploadDialogRef = ref<any>(null);
 // 是否批量上传“已修改”卡牌
 const isBatchModifiedUpload = ref(false);
 // 记住当前标签页，避免上传返回后跳回基础信息
-const activeTab = ref<'info' | 'cards' | 'encounters' | string>('info');
+const packageView = readPosition();
+const activeTab = ref(packageView?.pack === props.package.path ? packageView?.packTab || 'info' : 'info');
+watch(activeTab, packTab => remember({ packTab }), { flush: 'sync' });
 
 // 上传会话隔离：在打开上传页瞬间冻结包配置，避免切包导致上传写错目标包
 const uploadConfigSnapshot = ref<any>(null);
@@ -1157,19 +1049,13 @@ const batchEncounterUploading = ref(false);
 const batchEncounterUploadProgress = ref(0);
 const batchEncounterUploadStatus = ref('');
 
-// 自动编号相关状态
-const numberingStartNumber = ref(1);
-const numberingNoEncounterPosition = ref<'before' | 'after'>('before');
-const numberingFooterCopyright = ref('');
-const numberingFooterIconPath = ref('');
-const numberingPlan = ref<any[]>([]);
-const numberingLogs = ref<string[]>([]);
-const generatingPlan = ref(false);
-const refreshingBuildCodes = ref(false);
-const applyingPlan = ref(false);
-
-// 底标图标选项
-const footerIconOptions = ref<Array<{ label: string; value: string }>>([]);
+const layoutEditor = ref<InstanceType<typeof PackageLayoutEditor>>()
+const beforeTabChange = async () => !layoutEditor.value?.dirty() || await layoutEditor.value.save()
+const onLayoutSaved = (pack: ContentPackageFile) => {
+  abortPreviewGeneration()
+  cardStatusMap.value.clear()
+  packageData.value = pack
+}
 
 // TTS导出状态
 const exportingToTts = ref(false);
@@ -1462,8 +1348,10 @@ const openExternalLink = () => {
 
 // 处理保存
 const handleSave = () => {
-  emit('save', false);
-};
+  if (activeTab.value === 'numbering') return layoutEditor.value?.save()
+  emit('save', false)
+}
+defineExpose({handleSave, beforeTabChange})
 
 // 处理编辑封面上传
 const handleEditBannerUpload = async (data: { file: UploadFileInfo, fileList: UploadFileInfo[] }) => {
@@ -1827,6 +1715,9 @@ const cardsWithAnyUrls = computed(() => {
 
 // 获取卡牌导出状态
 const getCardExportStatus = (card: ContentPackageCard) => {
+  if (card.layout_image_dirty) return {
+    type: 'warning' as const, text: t('contentPackage.export.tts.outdated')
+  }
   if (hasCloudUrls(card)) {
     return {
       type: 'success' as const,
@@ -1953,61 +1844,6 @@ const uploadConfig = computed(() => {
   };
 });
 
-// 自动编号表格列定义
-const numberingTableColumns = computed(() => [
-  {
-    title: t('contentPackage.numbering.table.cardNumber'),
-    key: 'card_number',
-    width: 80,
-    align: 'center' as const
-  },
-  {
-    title: t('contentPackage.numbering.table.filename'),
-    key: 'filename',
-    width: 200,
-    ellipsis: {
-      tooltip: true
-    }
-  },
-  {
-    title: t('contentPackage.numbering.table.name'),
-    key: 'name',
-    width: 150,
-    ellipsis: {
-      tooltip: true
-    }
-  },
-  {
-    title: t('contentPackage.numbering.table.type'),
-    key: 'type',
-    width: 100
-  },
-  {
-    title: t('contentPackage.numbering.table.encounterGroup'),
-    key: 'encounter_group',
-    width: 120,
-    render: (row: any) => {
-      return row.encounter_group || '-';
-    }
-  },
-  {
-    title: t('contentPackage.numbering.table.encounterGroupNumber'),
-    key: 'encounter_group_number',
-    width: 100,
-    align: 'center' as const,
-    render: (row: any) => {
-      return row.encounter_group_number || '-';
-    }
-  },
-  {
-    title: t('contentPackage.numbering.table.quantity'),
-    key: 'quantity',
-    width: 60,
-    align: 'center' as const
-  }
-]);
-
-// 计算属性：检查是否有任何上传正在进行
 const isAnyUploading = computed(() => {
   return isBannerUploading.value || isCardUploading.value || isEncounterUploading.value ||
          batchUploading.value || batchEncounterUploading.value;
@@ -2381,8 +2217,9 @@ const startBatchUpload = async () => {
         const parsedCard = JSON.parse(cardData);
 
         // 导出图片到工作目录
-        const savedFiles = await CardService.saveCardEnhanced(parsedCard, card.filename.replace('.card', ''), {
-          parentPath: '.cards',
+        const { saved_files: savedFiles } = await CardService.saveCardEnhanced(parsedCard, card.filename.replace('.card', ''), {
+          packagePath: props.package.path, cardFilename: card.filename,
+          parentPath: '.cards/' + packageImageId(props.package),
           format: 'JPG',
           quality: 95,
           rotateLandscape: true  // 内容包导出时自动旋转横向图片
@@ -2391,13 +2228,13 @@ const startBatchUpload = async () => {
         // 上传图片
         const uploadedUrls: { front?: string; back?: string } = {};
 
-        if (savedFiles.length > 0) {
+        if (savedFiles.front_url) {
           // 清理文件名，移除路径分隔符和特殊字符
-          const cleanCardName = card.filename.replace(/.*[\/\\]/, '').replace('.card', '');
+          const cleanCardName = packageImageId(props.package) + '_' + card.filename.replace(/.*[\/\\]/, '').replace('.card', '');
           const frontOnlineName = `${cleanCardName}_front`;
 
           const frontResult = await ImageHostService.smartUpload(
-            savedFiles[0],
+            savedFiles.front_url,
             selectedHost,
             frontOnlineName
           );
@@ -2406,13 +2243,13 @@ const startBatchUpload = async () => {
           }
         }
 
-        if (savedFiles.length > 1) {
+        if (savedFiles.back_url) {
           // 清理文件名，移除路径分隔符和特殊字符
-          const cleanCardName = card.filename.replace(/.*[\/\\]/, '').replace('.card', '');
+          const cleanCardName = packageImageId(props.package) + '_' + card.filename.replace(/.*[\/\\]/, '').replace('.card', '');
           const backOnlineName = `${cleanCardName}_back`;
 
           const backResult = await ImageHostService.smartUpload(
-            savedFiles[1],
+            savedFiles.back_url,
             selectedHost,
             backOnlineName
           );
@@ -2427,6 +2264,7 @@ const startBatchUpload = async () => {
         if (cardIndex !== undefined && cardIndex >= 0) {
           updatedPackage.cards![cardIndex] = {
             ...updatedPackage.cards![cardIndex],
+            layout_image_dirty: undefined,
             front_url: uploadedUrls.front,
             back_url: uploadedUrls.back
           };
@@ -2490,7 +2328,8 @@ const checkCardVersion = async (filename: string): Promise<{
     const isV2 = version === '2.0';
     const contentHash = parsed.content_hash;
     const name = parsed.name || '';
-    const cardNumber = parsed.card_number || parsed.card_sequence || '';
+    const cardNumber = packageData.value.cards?.find(c => c.filename === filename)?.layout?.card_number
+      ?? parsed.card_number ?? parsed.card_sequence ?? '';
 
     return {
       version,
@@ -2534,7 +2373,7 @@ const refreshCardVersions = async () => {
 
       const uploadedHash = (card as any).uploaded_hash;
       // 规则：有 content_hash 时，若 uploaded_hash 缺失或不同，则视为已修改
-      const modified = !!(versionInfo.contentHash && (!uploadedHash || versionInfo.contentHash !== uploadedHash));
+      const modified = !!card.layout_image_dirty || !!(versionInfo.contentHash && (!uploadedHash || versionInfo.contentHash !== uploadedHash));
 
       cardStatusMap.value.set(card.filename, {
         version: versionInfo.version,
@@ -2761,7 +2600,9 @@ const processPreviewQueue = async () => {
       const parsedCard = JSON.parse(cardData);
 
       // 生成预览图
-      const result = await CardService.generateCard(parsedCard);
+      const result = await CardService.generateCard(parsedCard, false, {
+        package_path: props.package.path, card_filename: filename
+      });
       if (generation !== previewGeneration) return;
 
       // 更新预览图
@@ -3438,174 +3279,12 @@ const startBatchEncounterUpload = async () => {
   }
 };
 
-// ==================== 自动编号相关方法 ====================
-
-/**
- * 加载底标图标列表
- */
-const loadFooterIconOptions = async () => {
-  try {
-    const fileTree = await WorkspaceService.getFileTree();
-
-    // 提取根目录下的PNG图片
-    const rootImages: Array<{ label: string; value: string }> = [];
-
-    if (fileTree.fileTree.children) {
-      for (const child of fileTree.fileTree.children) {
-        // 只查找根目录下的直接子文件，且为PNG图片
-        if (child.type === 'image' && child.path && child.label.toLowerCase().endsWith('.png')) {
-          // 计算相对路径
-          const rootPath = fileTree.fileTree.path.replace(/\\/g, '/');
-          const absolutePath = child.path.replace(/\\/g, '/');
-          let relativePath = '';
-
-          if (absolutePath.startsWith(rootPath)) {
-            relativePath = absolutePath.slice(rootPath.length);
-            relativePath = relativePath.startsWith('/') ? relativePath.slice(1) : relativePath;
-          } else {
-            relativePath = child.path;
-          }
-
-          rootImages.push({
-            label: child.label,
-            value: relativePath
-          });
-        }
-      }
-    }
-
-    // 按名称排序
-    rootImages.sort((a, b) => a.label.localeCompare(b.label));
-    footerIconOptions.value = rootImages;
-  } catch (error) {
-    console.error('加载底标图标列表失败:', error);
-  }
-};
-
-/**
- * 生成卡牌编号方案
- */
-const generateNumberingPlan = async () => {
-  try {
-    generatingPlan.value = true;
-    numberingLogs.value = [];
-
-    const packagePath = props.package.path;
-    if (!packagePath) {
-      message.error(t('contentPackage.numbering.errors.noPackagePath'));
-      return;
-    }
-
-    // 调用API生成编号方案
-    const result = await ContentPackageService.generateCardNumberingPlan(
-      packagePath,
-      numberingNoEncounterPosition.value,
-      numberingStartNumber.value,
-      numberingFooterCopyright.value,
-      numberingFooterIconPath.value
-    );
-
-    numberingPlan.value = result.numbering_plan || [];
-    numberingLogs.value = result.logs || [];
-
-    if (numberingPlan.value.length > 0) {
-      message.success(t('contentPackage.numbering.messages.planGenerateSuccess', {
-        count: numberingPlan.value.length
-      }));
-    } else {
-      message.warning(t('contentPackage.numbering.messages.noPlanGenerated'));
-    }
-  } catch (error: any) {
-    console.error('生成编号方案失败:', error);
-    message.error(t('contentPackage.numbering.errors.generatePlanFailed', {
-      message: error.message || '未知错误'
-    }));
-  } finally {
-    generatingPlan.value = false;
-  }
-};
-
-/**
- * 应用卡牌编号方案
- */
-const refreshBuildCodes = async () => {
-  if (!packageData.value?.path) return;
-  refreshingBuildCodes.value = true;
-  try {
-    const result = await ContentPackageService.regenerateBuildCodes(packageData.value.path);
-    message.success(t('contentPackage.numbering.actions.refreshBuildCodeSuccess'));
-    // 刷新卡牌状态（重新读取 card_number/name）
-    await refreshCardVersions();
-  } catch (error: any) {
-    message.error(error?.message || '刷新 build_code 失败');
-  } finally {
-    refreshingBuildCodes.value = false;
-  }
-};
-
-const applyNumberingPlan = async () => {
-  try {
-    applyingPlan.value = true;
-
-    const packagePath = props.package.path;
-    if (!packagePath) {
-      message.error(t('contentPackage.numbering.errors.noPackagePath'));
-      return;
-    }
-
-    if (numberingPlan.value.length === 0) {
-      message.error(t('contentPackage.numbering.errors.noPlanToApply'));
-      return;
-    }
-
-    // 调用API应用编号方案
-    const result = await ContentPackageService.applyCardNumbering(
-      packagePath,
-      numberingPlan.value
-    );
-
-    // 追加日志
-    numberingLogs.value = [
-      ...numberingLogs.value,
-      ...(result.logs || [])
-    ];
-
-    if (result.updated_count > 0) {
-      message.success(t('contentPackage.numbering.messages.planApplySuccess', {
-        count: result.updated_count
-      }));
-
-      // 清除编号方案
-      clearNumberingPlan();
-
-      // 触发保存到文件
-      emit('save');
-    } else {
-      message.warning(t('contentPackage.numbering.messages.noCardsUpdated'));
-    }
-  } catch (error: any) {
-    console.error('应用编号方案失败:', error);
-    message.error(t('contentPackage.numbering.errors.applyPlanFailed', {
-      message: error.message || '未知错误'
-    }));
-  } finally {
-    applyingPlan.value = false;
-  }
-};
-
-/**
- * 清除编号方案
- */
-const clearNumberingPlan = () => {
-  numberingPlan.value = [];
-};
-
 // 导出页只使用包元数据。不要在后台为它读取和渲染整包预览。
 watch(() => packageData.value?.path, () => cardStatusMap.value.clear());
 watch([activeTab, () => packageData.value?.path, () => packageData.value?.cards], ([tab]) => {
   abortPreviewGeneration();
   if (tab === 'cards' || tab === 'export-physical') void refreshCardVersions();
-  if (tab === 'numbering') void loadFooterIconOptions();
+
 }, { immediate: true, deep: true });
 
 watch([activeTab, () => packageData.value?.path], ([tab]) => {

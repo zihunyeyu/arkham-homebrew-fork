@@ -173,7 +173,11 @@ export interface ServiceStatusData {
 }
 
 // 卡牌数据类型
+export type CardTranslations = Record<string, Partial<Record<'front' | 'back', Record<string, string>>>>;
+
 export interface CardData {
+  language?: string;
+  translations?: CardTranslations;
   type?: string;
   name?: string;
   id?: string;
@@ -242,6 +246,7 @@ export interface CardData {
 
 // 生成卡图请求数据类型
 export interface GenerateCardRequest {
+  card_language?: string;
   json_data: CardData;
 }
 
@@ -253,7 +258,16 @@ export interface SaveCardRequest {
 }
 
 // 增强版保存卡图请求数据类型（支持格式和质量设置）
+export type WatermarkOptions = {
+  kind: 'ffg' | 'svg';
+  svg?: string;
+  opacity: number;
+  scale?: number;
+};
+
 export interface SaveCardEnhancedRequest {
+  watermark?: WatermarkOptions;
+  card_language?: string;
   json_data: CardData;
   filename: string; // 不包含扩展名
   parent_path?: string;
@@ -296,7 +310,15 @@ export interface LanguageConfigData {
 
 // 保存卡图响应数据类型
 export interface SaveCardData {
-  saved_files: string[]; // 保存成功的文件路径列表（相对路径）
+  saved_files: {
+    saved_files: string[];
+    front_url?: string;
+    back_url?: string;
+    original_front_url?: string;
+    original_back_url?: string;
+    front_thumbnail_url?: string;
+    back_thumbnail_url?: string;
+  };
 }
 
 // 生成卡图响应数据类型

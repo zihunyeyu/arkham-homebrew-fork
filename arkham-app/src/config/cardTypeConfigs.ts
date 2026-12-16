@@ -1,8 +1,9 @@
+import { encounterMiniFields } from './encounterMini';
 import { addSignatureFields } from './signatureFields';
 
 export interface FieldOption {
   label: string;
-  value: string | number | null;
+  value: string | number | boolean | null;
 }
 
 export interface ShowCondition {
@@ -15,7 +16,7 @@ export interface ShowCondition {
 export interface FormField {
   key: string;
   name: string;
-  type: 'text' | 'textarea' | 'number' | 'select' | 'multi-select' | 'string-array' | 'image' | 'encounter-group-select' | 'class-selector' | 'slot-selector' | 'stat-badge' | 'cost-coin' | 'level-ring' | 'card-select' // 添加新类型
+  type: 'text' | 'textarea' | 'body-editor' | 'number' | 'select' | 'multi-select' | 'string-array' | 'image' | 'encounter-group-select' | 'class-selector' | 'slot-selector' | 'stat-badge' | 'cost-coin' | 'level-ring' | 'card-select' // 添加新类型
   layout?: 'full' | 'half' | 'third' | 'quarter';
   min?: number;
   max?: number;
@@ -27,7 +28,7 @@ export interface FormField {
   maxSize?: number;
   defaultValue?: any;
   helpText?: string;
-  statType?: 'health' | 'horror'; // 用于 stat-badge 类型
+  statType?: 'health' | 'horror' | 'clue' | 'doom';
 }
 
 
@@ -35,16 +36,16 @@ export interface FormField {
 export interface CardTypeConfig {
   fields: FormField[];
   field_type_display?: string; // 用于显示的名称（带emoji）
-  card_category?: 'player' | 'encounter'; // 卡牌分类
+  card_category?: 'player' | 'encounter' | 'custom'; // 卡牌分类
 }
 
 // 提示文本
 const compoundNumbersTip = `输入格式：
 • 数字：如 8
-• 可变数字：如 2<调查员>
+• 可变数字：如 2<调查员人数>
 • 特殊值：- / X / ?
 
-支持：数字、数字<调查员>、特殊符号(-/X/?)。
+支持：数字、数字<调查员人数>、特殊符号(-/X/?)。
 `
 
 const bodyTip = `输入格式：
@@ -59,28 +60,28 @@ const bodyTip = `输入格式：
 
 可用图标标签：
 🏅 <独特>
-⭕ <反应>
-➡️ <启动>
-⚡ <免费>
+⭕ <反应触发>
+➡️ <行动触发>
+⚡ <免费触发>
 💀 <骷髅>
 👤 <异教徒>
-📜 <石板>
-👹 <古神>
-🐙 <触手>
-⭐ <旧印>
-👊 <拳>
-📚 <书>
-🦶 <脚>
-🧠 <脑>
-❓ <?>
+📜 <碑匾>
+👹 <古老者>
+🐙 <大失败>
+⭐ <远古印记>
+👊 <战斗>
+📚 <智慧>
+🦶 <敏捷>
+🧠 <意志>
+❓ <百搭>
 🔵 <点>
 🌑 <诅咒>
 🌟 <祝福>
 ❄️ <雪花>
-🕵️ <调查员>
+🕵️ <调查员人数>
 🚶 <流浪者>
-🏕️ <生存者>
-🛡️ <守护者>
+🏕️ <求生者>
+🛡️ <守卫者>
 🧘 <潜修者>
 🔍 <探求者>
 
@@ -199,7 +200,7 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
       },
       {
         key: 'slots',
-        name: '🎒 槽位',
+        name: '🎒 第一槽位',
         type: 'slot-selector',
         layout: 'half'
       },
@@ -216,10 +217,10 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
         layout: 'full',
         options: [
           { label: '🧠 意志', value: '意志' },
-          { label: '👊 战力', value: '战力' },
+          { label: '👊 战斗', value: '战力' },
           { label: '🦶 敏捷', value: '敏捷' },
-          { label: '📚 智力', value: '智力' },
-          { label: '❓ 狂野', value: '狂野' }
+          { label: '📚 智慧', value: '智力' },
+          { label: '❓ 百搭', value: '狂野' }
         ]
       },
       {
@@ -334,10 +335,10 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
         layout: 'full',
         options: [
           { label: '🧠 意志', value: '意志' },
-          { label: '👊 战力', value: '战力' },
+          { label: '👊 战斗', value: '战力' },
           { label: '🦶 敏捷', value: '敏捷' },
-          { label: '📚 智力', value: '智力' },
-          { label: '❓ 狂野', value: '狂野' }
+          { label: '📚 智慧', value: '智力' },
+          { label: '❓ 百搭', value: '狂野' }
         ]
       },
       {
@@ -435,10 +436,10 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
         layout: 'full',
         options: [
           { label: '🧠 意志', value: '意志' },
-          { label: '👊 战力', value: '战力' },
+          { label: '👊 战斗', value: '战力' },
           { label: '🦶 敏捷', value: '敏捷' },
-          { label: '📚 智力', value: '智力' },
-          { label: '❓ 狂野', value: '狂野' }
+          { label: '📚 智慧', value: '智力' },
+          { label: '❓ 百搭', value: '狂野' }
         ]
       },
       {
@@ -536,7 +537,7 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
       {
         key: 'attribute',
         index: 1,
-        name: '📚 智力',
+        name: '📚 智慧',
         type: 'number',
         layout: 'quarter',
         min: 0,
@@ -545,7 +546,7 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
       {
         key: 'attribute',
         index: 2,
-        name: '⚔️ 战力',
+        name: '⚔️ 战斗',
         type: 'number',
         layout: 'quarter',
         min: 0,
@@ -582,7 +583,7 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
       },
       {
         key: 'duplicate_of',
-        name: '♻️ 相同卡（duplicate_of）',
+        name: '♻️ 相同卡',
         type: 'card-select',
         layout: 'full',
         helpText: '相同调查员/重印时填写原卡文件路径（如 调查员/八幡海鈴-普通.card）；导出为 duplicate_of'
@@ -609,6 +610,11 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
       },
       ...externalImageFields
     ]
+  },
+  '遭遇小卡': {
+    field_type_display: '遭遇小卡',
+    card_category: 'encounter',
+    fields: encounterMiniFields(false)
   },
   '调查员小卡': {
     field_type_display: '🧩 调查员小卡',
@@ -796,6 +802,36 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
         type: 'body-editor',
         layout: 'full',
         helpText: bodyTip
+      },
+      ...externalImageFields
+    ]
+  },
+  '密钥卡': {
+    field_type_display: '钥匙卡',
+    card_category: 'encounter',
+    fields: [
+      { key: 'build_code', name: '卡牌编号（导出时自动生成）', type: 'text', layout: 'half' },
+      { key: 'name', name: '卡名', type: 'text', layout: 'half', helpText: nameTip },
+      { key: 'subtitle', name: '副标题', type: 'text', layout: 'half' },
+      { key: 'traits', name: '特性', type: 'string-array', layout: 'full' },
+      { key: 'body', name: '卡牌效果', type: 'body-editor', layout: 'full', helpText: bodyTip },
+      { key: 'flavor', name: '风味文本', type: 'textarea', layout: 'full' },
+      { key: 'encounter_group', name: '遭遇组', type: 'encounter-group-select', layout: 'full' },
+      {
+        key: 'share_front_picture',
+        showCondition: { field: 'is_back', value: true },
+        name: '共享正面插画与设置',
+        type: 'select',
+        layout: 'half',
+        options: [{ label: '共享', value: 1 }, { label: '独立', value: 0 }]
+      },
+      {
+        key: 'picture_base64',
+        showCondition: { field: 'share_front_picture', value: 1, operator: 'not-equals' },
+        name: '插画',
+        type: 'image',
+        layout: 'full',
+        maxSize: 50 * 1024 * 1024
       },
       ...externalImageFields
     ]
@@ -1263,6 +1299,7 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
           value: false
         },
         name: '💥 毁灭阈值',
+        statType: 'doom',
         type: 'text',
         layout: 'half',
         helpText: compoundNumbersTip
@@ -1342,6 +1379,7 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
       {
         key: 'threshold',
         name: '💥 毁灭阈值',
+        statType: 'doom',
         type: 'text',
         layout: 'full'
       },
@@ -1411,6 +1449,7 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
           value: false
         },
         name: '🎯 场景目标',
+        statType: 'clue',
         type: 'text',
         layout: 'half',
         helpText: compoundNumbersTip
@@ -1607,7 +1646,7 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
           value: 2,
           operator: 'not-equals'
         },
-        name: '📜 石板效果',
+        name: '📜 碑匾效果',
         type: 'textarea',
         layout: 'half'
       },
@@ -1618,7 +1657,7 @@ export const cardTypeConfigs: Record<string, CardTypeConfig> = {
           value: 2,
           operator: 'not-equals'
         },
-        name: '👁️ 古神效果',
+        name: '👁️ 古老者效果',
         type: 'textarea',
         layout: 'half'
       },
@@ -1799,6 +1838,10 @@ export const getDefaultBackType = (frontType: string): { type: string; is_back?:
     return { type: '定制卡背' };
   }
 
+  if (frontType === '密钥卡') {
+    return { type: frontType, is_back: true };
+  }
+
   if (frontType === '地点卡') {
     return { type: '地点卡', location_type: '未揭示' };
   }
@@ -1807,6 +1850,7 @@ export const getDefaultBackType = (frontType: string): { type: string; is_back?:
     return { type: '调查员背面' };
   }
 
+  if (frontType === '遭遇小卡') return { type: frontType, is_back: true };
   if (frontType === '调查员小卡') {
     return { type: '调查员小卡', is_back: true };
   }

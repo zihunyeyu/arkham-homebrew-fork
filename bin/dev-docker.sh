@@ -44,6 +44,7 @@ if [[ $DO_WEB -eq 1 ]]; then
     fi
     rm -rf static/assets static/index.html
     cp -r arkham-app/dist/assets static/assets
+    cp -r arkham-app/dist/official-icons static/
     cp arkham-app/dist/index.html static/index.html
     echo "    已部署到 static/"
   else

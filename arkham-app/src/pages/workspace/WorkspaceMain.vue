@@ -1,34 +1,52 @@
 <template>
-  <div class="workspace-main-container" :class="{ 'is-resizing': isResizing }">
-    <!-- 左侧文件树区域 -->
-    <FileTreePanel
-      v-if="showFileTree && shouldShowFileTree"
-      :width="fileTreeWidth"
-      :selected-file="selectedFile"
-      :unsaved-file-paths="unsavedFilePaths"
-      ref="fileTreeRef"
-      @toggle="toggleFileTree"
-      @go-back="goBack"
-      @open-templates="openTemplates"
-      @file-select="handleFileSelect"
-    />
+  <div class="workspace-main-container" ref="workArea" :class="{ rows: previewVisible && layout.rows }">
+    <Teleport defer to="#workspace-file-dock">
+      <FileTreePanel
+        v-if="shouldShowFileTree"
+        width="100%"
+        :selected-file="selectedFile"
+        :unsaved-file-paths="unsavedFilePaths"
+        ref="fileTreeRef"
+        @toggle="toggleFileTree"
+        @go-back="goBack"
+        @open-templates="openTemplates"
+        @import-card="openImport"
+        @file-select="handleFileSelect"
+      />
+    </Teleport>
 
-    <!-- 左侧分割条 -->
-    <ResizeSplitter
-      v-if="showFileTree && shouldShowFileTree"
-      :is-active="isResizing && resizeType === 'fileTree'"
-      :title="$t('workspaceMain.fileTree.adjustWidth')"
-      @start-resize="startResize('fileTree', $event)"
+    <ImagePreviewPanel
+      v-if="previewVisible"
+      :width="layout.rows ? '100%' : layout.size"
+      :style="layout.rows ? { height: layout.size + 'px' } : undefined"
+      :rows="layout.rows"
+      :can-split="layout.canSplit"
+      :can-flip="formEditPanelRef?.canFlip"
+      @switch-layout="preferRows = !preferRows"
+      :current-image="currentImage"
+      :image-key="typeof selectedFile?.path === 'string' ? selectedFile.path : null"
+      :current-side="currentPreviewSide"
+      :is-mobile="isMobile"
+      :is-loading="imagePreviewLoading"
+      @toggle="toggleImagePreview"
+      @update-side="updatePreviewSideFromImage"
+      ref="imagePreviewRef"
+      docked
+      @expand="showPreview"
     />
+    <ResizeSplitter v-if="previewVisible" :horizontal="layout.rows"
+        :size="layout.size" :min="layout.min" :max="layout.max"
+        :title="t(layout.rows ? 'workspaceMain.imagePreview.adjustHeight' : 'workspaceMain.imagePreview.adjustWidth')"
+        @resize="resizePreview" @reset="resizePreview(0)" />
 
-    <!-- 中间JSON表单编辑区 -->
     <FormEditPanel
       ref="formEditPanelRef"
-      :show-file-tree="showFileTree && shouldShowFileTree"
+      :show-file-tree="treeVisible"
+      :preview-visible="previewVisible"
       :selected-file="selectedFile"
       :is-mobile="isMobile"
       :unsaved-files-count="unsavedFilePaths.length"
-      :active="active && !confirmExit && !batchSaving && !showTemplateGallery"
+      :active="active && !confirmExit && !batchSaving && !showTemplateGallery && !importContext"
       :batch-saving="batchSaving"
       @show-preview="showPreview"
       @toggle-file-tree="toggleFileTree"
@@ -42,43 +60,6 @@
       @clear-cache="clearCache"
       @trigger-save-all="saveAllUnsaved"
     />
-
-    <!-- 右侧分割条 -->
-    <ResizeSplitter
-      v-if="showImagePreview && shouldShowImagePreview"
-      :is-active="isResizing && resizeType === 'form'"
-      :title="$t('workspaceMain.imagePreview.adjustWidth')"
-      @start-resize="startResize('form', $event)"
-    />
-
-    <!-- 右侧图片预览区域 -->
-    <ImagePreviewPanel
-      v-if="showImagePreview && shouldShowImagePreview"
-      :width="imageWidth"
-      :current-image="currentImage"
-      :image-key="typeof selectedFile?.path === 'string' ? selectedFile.path : null"
-      :current-side="currentPreviewSide"
-      :is-mobile="isMobile"
-      :is-loading="imagePreviewLoading"
-      @toggle="toggleImagePreview"
-      @update-side="updatePreviewSideFromImage"
-      ref="imagePreviewRef"
-      :compact="selectedFile?.type === 'card'"
-      @expand="showPreview"
-    >
-      <nav v-if="selectedFile?.type === 'card' && formEditPanelRef?.sectionOptions.length"
-        class="section-links" :aria-label="t('cardEditor.nav.jump')">
-        <h3>{{ t('cardEditor.nav.jump') }}</h3>
-        <button v-for="section in formEditPanelRef.sectionOptions" :key="section.key" type="button"
-          :aria-current="formEditPanelRef.activeSection === section.key ? 'location' : undefined"
-          @click="formEditPanelRef.scrollToSection(section.key)">
-          <component :is="section.icon" />{{ section.label }}
-        </button>
-      </nav>
-    </ImagePreviewPanel>
-
-    <!-- 拖拽时的遮罩层 -->
-    <div v-if="isResizing" class="resize-overlay"></div>
 
     <!-- 2.0 模板库 -->
     <TemplateGallery
@@ -99,11 +80,16 @@
           ref="mobileFileTreeRef"
           @toggle="closeMobileFileTree"
           @open-templates="openTemplates"
+          @import-card="openImport"
           @file-select="handleMobileFileSelect"
           @go-back="goBack"
         />
       </div>
     </n-modal>
+
+    <NovellaLocalizer v-if="importContext"
+      :parent-path="importContext.parent" :initial-name="importContext.filename"
+      @close="importContext = null" @open-card="openImported" />
 
     <n-modal v-model:show="previewDialogOpen" transform-origin="center">
       <div class="mobile-modal-content image-modal" role="dialog" aria-modal="true"
@@ -137,7 +123,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, nextTick, onMounted, onUnmounted, computed, watch } from 'vue';
+import { ref, nextTick, onMounted, onUnmounted, computed, watch, defineAsyncComponent } from 'vue';
 import { useMessage } from 'naive-ui';
 import { useI18n } from 'vue-i18n';
 import type { TreeOption } from 'naive-ui';
@@ -146,8 +132,12 @@ import type { TemplateCard } from '@/config/cardTemplates';
 import FileTreePanel from '@/components/FileTreePanel.vue';
 import FormEditPanel from '@/components/FormEditPanel.vue';
 import ImagePreviewPanel from '@/components/ImagePreviewPanel.vue';
+import { previewLayout } from '@/utils/workspaceLayout';
 import ResizeSplitter from '@/components/ResizeSplitter.vue';
 import { WorkspaceService } from '@/api';
+import { readPosition, remember } from '@/utils/workspaceSession';
+
+const NovellaLocalizer = defineAsyncComponent(() => import('@/components/NovellaLocalizer.vue'));
 
 // Props
 const props = defineProps<{
@@ -168,23 +158,11 @@ const emit = defineEmits<{
 const message = useMessage();
 const { t } = useI18n();
 
-// 响应式断点
-const BREAKPOINT_LARGE = 1200;  // 隐藏文件树的断点
-const BREAKPOINT_MEDIUM = 1000;  // 隐藏图片预览的断点
-const BREAKPOINT_MOBILE = 768;  // 移动端断点
-
-// 窗口尺寸状态
+const collapsed = defineModel<boolean>('collapsed', { required: true });
 const windowWidth = ref(window.innerWidth);
-const isMobile = computed(() => windowWidth.value <= BREAKPOINT_MOBILE);
-
-// 基于窗口大小的显示控制
-const shouldShowFileTree = computed(() => {
-  return windowWidth.value >= BREAKPOINT_LARGE;
-});
-
-const shouldShowImagePreview = computed(() => {
-  return windowWidth.value >= BREAKPOINT_MEDIUM;
-});
+const isMobile = computed(() => windowWidth.value <= 768);
+const shouldShowFileTree = computed(() => !isMobile.value);
+const shouldShowImagePreview = computed(() => !isMobile.value);
 
 // 布局控制
 // 面板显隐与上次打开的文件：持久化到 localStorage，重进工作区保持原样
@@ -196,35 +174,49 @@ const savedPanels = (() => {
 })();
 const showFileTree = ref(savedPanels?.fileTree ?? true);
 const showImagePreview = ref(savedPanels?.preview ?? true);
-watch([showFileTree, showImagePreview], () => {
+const treeVisible = computed(() => shouldShowFileTree.value && showFileTree.value && !collapsed.value);
+const workArea = ref<HTMLElement>();
+const areaWidth = ref(window.innerWidth);
+const areaHeight = ref(window.innerHeight);
+const preferRows = ref(savedPanels?.rows === true);
+const columnFraction = ref<number>(Number(savedPanels?.columnFraction) || 0);
+const rowFraction = ref<number>(Number(savedPanels?.rowFraction) || 0);
+const layout = computed(() => previewLayout(areaWidth.value, areaHeight.value, preferRows.value,
+  columnFraction.value, rowFraction.value));
+function resizePreview(size: number) {
+  if (layout.value.rows) rowFraction.value = size / areaHeight.value;
+  else columnFraction.value = size / areaWidth.value;
+}
+watch([showFileTree, showImagePreview, preferRows, columnFraction, rowFraction], () => {
   localStorage.setItem(PANEL_KEY, JSON.stringify({
     fileTree: showFileTree.value,
     preview: showImagePreview.value,
+    rows: preferRows.value,
+    columnFraction: columnFraction.value,
+    rowFraction: rowFraction.value,
   }));
 });
-const fileTreeWidth = ref(268);
-const customWidth = ref<number>();
-const imageWidth = computed(() => customWidth.value ?? Math.round(Math.max(270, Math.min(360, windowWidth.value * 0.21))));
-
 // 移动端模态框控制
 const showMobileFileTree = ref(false);
 const previewDialogOpen = ref(false);
+const selectedFile = ref<TreeOption | null>(null);
+const previewVisible = computed(() => showImagePreview.value && shouldShowImagePreview.value && !!selectedFile.value);
 watch(
-  [showFileTree, showImagePreview, shouldShowFileTree, shouldShowImagePreview, showMobileFileTree, previewDialogOpen],
+  [treeVisible, showImagePreview, shouldShowFileTree, shouldShowImagePreview, showMobileFileTree, previewDialogOpen],
   () => emit('update-panels', {
-    fileTree: shouldShowFileTree.value ? showFileTree.value : showMobileFileTree.value,
+    fileTree: shouldShowFileTree.value ? treeVisible.value : showMobileFileTree.value,
     preview: shouldShowImagePreview.value ? showImagePreview.value : previewDialogOpen.value
   }), { immediate: true }
 );
 
 // 文件选择
-const selectedFile = ref<TreeOption | null>(null);
 watch(selectedFile, (f) => {
   const name = (f as any)?.label || (f as any)?.key || '';
   emit('update-current-file', String(name));
   const p = (f as any)?.path;
+  remember({file: typeof p === 'string' ? p : ''});
   if (p && String(p).endsWith('.card')) {
-    localStorage.setItem(LAST_FILE_KEY, String(p));
+    try { localStorage.setItem(LAST_FILE_KEY, String(p)); } catch { /* 可选记录 */ }
   }
 });
 
@@ -316,15 +308,36 @@ const handleTemplateCreate = async (payload: { card: TemplateCard; name: string 
   }
 };
 
+// Import belongs to the workspace so resizing cannot unmount the current draft.
+const importContext = ref<{ parent?: string; filename?: string } | null>(null);
+function openImport(parent?: string, filename?: string) {
+  importContext.value = { parent: parent === '.' ? undefined : parent, filename };
+}
+
+function openImported(path: string, cardType?: string) {
+  const node: TreeOption = {
+    path, key: path, type: 'card', label: path.split('/').pop(), card_type: cardType
+  };
+  const tree = fileTreeRef.value ?? mobileFileTreeRef.value;
+  if (tree && !tree.addCreatedCard(importContext.value?.parent, node)) tree.refreshFileTree();
+  void handleFileSelect([path], node);
+  closeMobileFileTree();
+  message.success(t('workspaceMain.fileTree.messages.createCardSuccess'));
+}
+
 // 普通新建仍复用文件树的创建对话框。
-const createCard = async (kind: 'card' | 'template') => {
+const createCard = async (kind: 'card' | 'template' | 'import') => {
   if (kind === 'template') return openTemplates();
-  if (shouldShowFileTree.value) showFileTree.value = true;
+  if (kind === 'import') return openImport();
+  if (shouldShowFileTree.value) {
+    collapsed.value = false;
+    showFileTree.value = true;
+  }
   else showMobileFileTree.value = true;
   await nextTick();
   const tree = shouldShowFileTree.value ? fileTreeRef : mobileFileTreeRef;
-  if (tree.value) tree.value.handleCreateSelect(kind);
-  else watch(tree, panel => panel?.handleCreateSelect(kind), { once: true });
+  if (tree.value) tree.value.createRootCard();
+  else watch(tree, panel => panel?.createRootCard(), { once: true });
 };
 
 // 移动端控制函数
@@ -360,7 +373,8 @@ const toggleFileTree = () => {
   if (!shouldShowFileTree.value) {
     showMobileFileTree.value ? closeMobileFileTree() : toggleMobileFileTree();
   } else {
-    showFileTree.value = !showFileTree.value;
+    showFileTree.value = !treeVisible.value;
+    collapsed.value = false;
   }
 };
 
@@ -385,7 +399,7 @@ const goBack = () => {
 const isImageFile = (option: TreeOption): boolean => {
   if (option.type === 'image') return true;
   
-  if (typeof option.key === 'string' && option.path) {
+  if (typeof option.path === 'string') {
     const extension = option.path.split('.').pop()?.toLowerCase() || '';
     return ['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp', 'tiff', 'ico'].includes(extension);
   }
@@ -413,7 +427,7 @@ const loadImageFromPath = async (imagePath: string): Promise<string | null> => {
   }
 };
 
-const handleFileSelect = async (keys: Array<string | number>, option?: TreeOption) => {
+const handleFileSelect = async (_keys: Array<string | number>, option?: TreeOption) => {
   if (batchSaving.value || formEditPanelRef.value?.saving) {
     message.info(t('workspaceMain.exit.saving'));
     return;
@@ -423,7 +437,7 @@ const handleFileSelect = async (keys: Array<string | number>, option?: TreeOptio
   currentImage.value = '';
   
   if (option && isImageFile(option)) {
-    if (option.path) {
+    if (typeof option.path === 'string') {
       const imageData = await loadImageFromPath(option.path);
       if (imageData && selectedFile.value?.path === option.path) {
         currentImage.value = imageData;
@@ -454,6 +468,8 @@ watch(
       mtime: 0,
       size: 0,
     };
+    // 独立工具可能刚在根目录创建了卡牌。
+    if (!filename.includes('/')) nextTick(() => refreshFileTree());
     handleFileSelect([filename], option);
   },
   { immediate: true }
@@ -542,98 +558,44 @@ const saveAndExit = async () => {
   if (await saveAllUnsaved()) emit('go-back');
 };
 
-// 拖拽调整大小相关代码保持不变
-const isResizing = ref(false);
-const resizeType = ref('');
-let startX = 0;
-let startWidth = 0;
-let animationFrameId: number;
+let areaObserver: ResizeObserver;
 
-const throttledResize = (callback: Function) => {
-  if (animationFrameId) {
-    cancelAnimationFrame(animationFrameId);
+async function restoreFile() {
+  let last = readPosition()?.file;
+  if (!last) {
+    try { last = localStorage.getItem(LAST_FILE_KEY) || ''; } catch { return; }
   }
-  animationFrameId = requestAnimationFrame(() => {
-    callback();
-  });
-};
-
-const startResize = (type: string, event: MouseEvent) => {
-  isResizing.value = true;
-  resizeType.value = type;
-  startX = event.clientX;
-  startWidth = type === 'fileTree' ? fileTreeWidth.value : imageWidth.value;
-
-  document.body.style.cursor = 'col-resize';
-  document.body.style.userSelect = 'none';
-  document.body.style.pointerEvents = 'none';
-  document.documentElement.style.setProperty('--resize-transition', 'none');
-
-  document.addEventListener('mousemove', handleResizeEvent, { passive: true });
-  document.addEventListener('mouseup', stopResize);
-  event.preventDefault();
-  event.stopPropagation();
-};
-
-const handleResizeEvent = (event: MouseEvent) => {
-  if (!isResizing.value) return;
-  throttledResize(() => {
-    const deltaX = event.clientX - startX;
-    if (resizeType.value === 'fileTree') {
-      const newWidth = Math.max(200, Math.min(600, startWidth + deltaX));
-      fileTreeWidth.value = newWidth;
-    } else if (resizeType.value === 'form') {
-      const newWidth = Math.max(250, Math.min(700, startWidth - deltaX));
-      customWidth.value = newWidth;
-    }
-  });
-};
-
-const stopResize = () => {
-  isResizing.value = false;
-  resizeType.value = '';
-  document.body.style.cursor = '';
-  document.body.style.userSelect = '';
-  document.body.style.pointerEvents = '';
-  document.documentElement.style.setProperty('--resize-transition', '0.3s cubic-bezier(0.4, 0, 0.2, 1)');
-  document.removeEventListener('mousemove', handleResizeEvent);
-  document.removeEventListener('mouseup', stopResize);
-  if (animationFrameId) {
-    cancelAnimationFrame(animationFrameId);
-  }
-};
+  if (!last || selectedFile.value) return;
+  const info = await WorkspaceService.getFileInfo(last).catch(() => null);
+  if (selectedFile.value || !info?.is_file || !(last.endsWith('.card') || info.is_image)) return;
+  const label = last.split('/').pop() || last;
+  await handleFileSelect([last], {key:last, path:last, type:info.is_image ? 'image' : 'card', label, isLeaf:true});
+}
 
 onMounted(() => {
+  areaObserver = new ResizeObserver(([entry]) => {
+    const { width, height } = entry.contentRect;
+    if (!width || !height) return;
+    areaWidth.value = Math.floor(width);
+    areaHeight.value = Math.floor(height);
+  });
+  if (workArea.value) areaObserver.observe(workArea.value);
   window.addEventListener('beforeunload', preventLostEdits);
   window.addEventListener('resize', handleResize, { passive: true });
   handleResize(); // 初始化
 
-  // 恢复上次打开的文件（只恢复 .card）
-  const last = localStorage.getItem(LAST_FILE_KEY);
-  if (last && last.endsWith('.card') && !selectedFile.value) {
-    const label = last.split('/').pop() || last;
-    selectedFile.value = { key: last, path: last, type: 'card', label, isLeaf: true } as any;
-  }
+  void restoreFile();
 });
 
 onUnmounted(() => {
   window.removeEventListener('beforeunload', preventLostEdits);
   window.removeEventListener('resize', handleResize);
-  document.removeEventListener('mousemove', handleResizeEvent);
-  document.removeEventListener('mouseup', stopResize);
-  if (animationFrameId) {
-    cancelAnimationFrame(animationFrameId);
-  }
+  areaObserver?.disconnect();
 });
 </script>
 
-<!-- style 部分保持不变 -->
 <style scoped>
 .unsaved-list { max-height: 32vh; overflow: auto; overflow-wrap: anywhere; padding-left: 20px; color: var(--fg-2); }
-:root {
-  --resize-transition: 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
 .workspace-main-container {
   display: flex;
   height: 100%;
@@ -643,22 +605,11 @@ onUnmounted(() => {
   position: relative;
 }
 
-.workspace-main-container.is-resizing * {
-  transition: none !important;
-  pointer-events: none;
-}
-
-.resize-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100vw;
-  height: 100vh;
-  background: transparent;
-  cursor: col-resize;
-  z-index: 9999;
-  pointer-events: all;
-}
+.workspace-main-container.rows { flex-direction: column; }
+.rows :deep(.form-pane) { min-height: 0; }
+.rows :deep(.form-wrapper) { padding-block: 6px; }
+.rows :deep(.form-actions) { padding-block: 6px; }
+.rows :deep(.layout-action) { margin-bottom: 6px; }
 
 .mobile-modal-content {
   width: calc(100vw - 24px);
@@ -670,26 +621,4 @@ onUnmounted(() => {
 }
 .file-tree-modal { max-width: 480px; }
 .image-modal { max-width: 1100px; }
-.section-links {
-  padding: 14px 12px;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(108px, 100%), 1fr));
-  gap: 4px;
-  border-top: 1px solid var(--line);
-  background: var(--bg-2);
-}
-.section-links h3 { grid-column: 1 / -1; font-size: var(--fs-sm); margin: 0 6px 6px; font-weight: 600; }
-.section-links button {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  text-align: left;
-  font-size: var(--fs-sm);
-  color: var(--fg-2);
-  padding: 8px;
-  border-radius: var(--r);
-}
-.section-links button:hover { background: var(--bg-3); }
-.section-links button[aria-current] { color: var(--blue); background: var(--blue-bg); }
-.section-links :deep(.n-icon) { flex: none; font-size: 16px; }
 </style>

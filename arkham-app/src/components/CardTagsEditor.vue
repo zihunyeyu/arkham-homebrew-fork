@@ -1,8 +1,9 @@
 <template>
-  <n-card :title="t('cardEditor.tags.title')" size="small" class="form-card tags-card">
-    <template #header-extra>
+  <section class="tags-card">
+    <header>
+      <strong>{{ t('cardEditor.tags.title') }}</strong>
       <span class="tags-note">{{ t('cardEditor.tags.description') }}</span>
-    </template>
+    </header>
     <div class="tag-list">
       <div v-for="key in keys" :key="key" class="tag-row">
         <div>
@@ -13,12 +14,12 @@
           :aria-describedby="id + key" @update:value="toggle(key, $event)" />
       </div>
     </div>
-  </n-card>
+  </section>
 </template>
 
 <script setup lang="ts">
 import { computed, useId } from 'vue';
-import { NCard, NSwitch } from 'naive-ui';
+import { NSwitch } from 'naive-ui';
 import { useI18n } from 'vue-i18n';
 
 const keys = ['permanent', 'exceptional', 'myriad', 'exile'] as const;
@@ -48,6 +49,7 @@ function toggle(key: TagKey, value: boolean) {
 </script>
 
 <style scoped>
+.tags-card header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding-bottom: 8px; }
 .tags-note { font-size: var(--fs-sm); color: var(--fg-3); }
 .tag-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 285px), 1fr)); column-gap: 28px; }
 .tag-row {

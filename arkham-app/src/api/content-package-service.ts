@@ -1,3 +1,4 @@
+import type { CardLayout, PackageSort } from '@/types/content-package'
 // content-package-service.ts
 import {httpClient, ApiError} from './http-client';
 
@@ -110,6 +111,9 @@ export interface GetContentPackageEncounterGroupsData {
  * 卡牌编号方案项
  */
 export interface CardNumberingPlanItem {
+    level?: number | string;
+    file_created?: number | null;
+    creation_source?: 'file' | 'card' | 'unknown' | null;
     /** 卡牌文件路径 */
     filename: string;
     /** 卡牌名称 */
@@ -132,6 +136,8 @@ export interface CardNumberingPlanItem {
  * 生成卡牌编号方案的请求数据结构
  */
 export interface GenerateCardNumberingPlanRequest {
+    sort_options?: PackageSort;
+    draft?: { filename: string; layout: CardLayout }[];
     /** 内容包文件的相对路径 */
     package_path: string;
     /** 无遭遇组卡牌的位置，'before' 或 'after' */
@@ -384,10 +390,14 @@ export class ContentPackageService {
         noEncounterPosition: string = 'before',
         startNumber: number = 1,
         footerCopyright?: string,
-        footerIconPath?: string
+        footerIconPath?: string,
+        draft?: {filename: string; layout: CardLayout}[],
+        sortOptions?: PackageSort
     ): Promise<GenerateCardNumberingPlanData> {
         try {
             const requestData: GenerateCardNumberingPlanRequest = {
+                draft,
+                sort_options: sortOptions,
                 package_path: packagePath,
                 no_encounter_position: noEncounterPosition,
                 start_number: startNumber,

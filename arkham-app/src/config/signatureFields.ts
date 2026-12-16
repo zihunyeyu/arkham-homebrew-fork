@@ -4,7 +4,7 @@ import type { CardTypeConfig, FormField } from './cardTypeConfigs';
 export function addSignatureFields(configs: Record<string, CardTypeConfig>, locale: 'zh' | 'en') {
   const zh = locale === 'zh';
   for (const [type, config] of Object.entries(configs)) {
-    if (type === '调查员背面' || type === '调查员小卡') continue;
+    if (type === '调查员背面' || type === '调查员小卡' || type === '遭遇小卡') continue;
     const fields: FormField[] = [
       {
         key: 'signature_variant', name: zh ? '签名卡变体' : 'Signature variant',

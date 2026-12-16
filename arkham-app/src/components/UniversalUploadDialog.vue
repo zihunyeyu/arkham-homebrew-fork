@@ -278,6 +278,8 @@
 </template>
 
 <script setup lang="ts">
+import { packageImageId } from '@/types/content-package';
+import { exportIcon } from '@/api/card-icons';
 import { ref, computed, watch, onMounted, nextTick } from 'vue';
 import { useMessage } from 'naive-ui';
 import { ConfigService } from '@/api/config-service';
@@ -664,7 +666,7 @@ const uploadBanner = async () => {
     // 上传遭遇组图标
     try {
       if (footer_icon.value !== '') {
-        footerIconUrl = await uploadSingleImage(footer_icon.value, 'footer_icon');
+        footerIconUrl = await uploadSingleImage(await exportIcon(footer_icon.value), 'footer_icon');
       }
     } catch (error) {
       console.error(error);
@@ -750,14 +752,15 @@ const uploadCard = async (card: ContentPackageCard) => {
 
   // 导出图片到工作目录 - 使用增强版API
   const result = await CardService.saveCardEnhanced(parsedCard, card.filename.replace('.card', ''), {
-    parentPath: '.cards',
+    packagePath: props.config.path, cardFilename: card.filename,
+    parentPath: '.cards/' + packageImageId(props.config),
     format: exportFormat.value,
     quality: exportQuality.value,
     rotateLandscape: true
   });
 
   // 获取返回的文件路径对象
-  const savedFiles = result.saved_files || {};
+  const savedFiles = result.saved_files;
 
   uploadProgress.value = 60;
   uploadStatus.value = '准备上传到云端...';
@@ -780,7 +783,7 @@ const uploadCard = async (card: ContentPackageCard) => {
 
   // 收集需要上传的文件，并去重
   const filesToUpload = new Map();
-  const cleanCardName = card.filename.replace(/.*[\\/\\\\]/, '').replace('.card', '');
+  const cleanCardName = packageImageId(props.config) + '_' + card.filename.replace(/.*[\\/\\\\]/, '').replace('.card', '');
 
   // 正面图片
   if (savedFiles.front_url) {
@@ -884,6 +887,7 @@ const uploadCard = async (card: ContentPackageCard) => {
       original_back_url: uploadedUrls.original_back_url,
       front_thumbnail_url: uploadedUrls.front_thumbnail_url,
       back_thumbnail_url: uploadedUrls.back_thumbnail_url,
+      layout_image_dirty: undefined,
       uploaded_hash: newUploadedHash
     };
   }
@@ -914,30 +918,18 @@ const uploadEncounter = async (encounter: EncounterSet) => {
   const onlineName = `${encounter.name.replace(/[^a-zA-Z0-9\u4e00-\u9fa5]/g, '_')}_icon`;
 
   let iconUrl: string;
-  let imagePath: string;
+  const imagePath = await exportIcon(encounter.relative_path || encounter.base64 || '');
 
   if (selectedHost.value === 'local') {
-    // 本地模式：创建本地文件并返回file:///URL
     const workspacePath = await getWorkspaceAbsolutePath();
-    const fileName = `${onlineName}.png`;
-    const fullPath = `${workspacePath}/.encounters/${fileName}`;
+    const fullPath = `${workspacePath}/${encounter.relative_path ? imagePath : `.encounters/${onlineName}.png`}`;
     iconUrl = fullPath.includes(':')
       ? `file:///${fullPath.replace(/\\\\/g, '/')}`
       : `file://${fullPath}`;
-    imagePath = fullPath;
 
     addLog(tMessage('contentPackage.upload.dialog.localModeUrl', { url: iconUrl }), 'info');
   } else {
     // 云端模式：上传到图床
-    // 优先使用relative_path，如果没有则使用base64
-    if (encounter.relative_path) {
-      imagePath = encounter.relative_path;
-    } else if (encounter.base64) {
-      imagePath = encounter.base64;
-    } else {
-      throw new Error(tMessage('contentPackage.encounters.error.noIconData'));
-    }
-
     const result = await ImageHostService.smartUpload(
       imagePath,
       selectedHost.value,
@@ -1085,13 +1077,14 @@ const uploadCardInBatch = async (card: ContentPackageCard, updatedPackage: any, 
 
   // 导出图片到工作目录
   const result = await CardService.saveCardEnhanced(parsedCard, card.filename.replace('.card', ''), {
-    parentPath: '.cards',
+    packagePath: props.config.path, cardFilename: card.filename,
+    parentPath: '.cards/' + packageImageId(props.config),
     format: exportFormat.value,
     quality: exportQuality.value,
     rotateLandscape: true
   });
 
-  const savedFiles = result.saved_files || {};
+  const savedFiles = result.saved_files;
 
   // 检查背面卡牌类型
   const backCardType = parsedCard.back?.type || '';
@@ -1109,7 +1102,7 @@ const uploadCardInBatch = async (card: ContentPackageCard, updatedPackage: any, 
 
   // 收集需要上传的文件 - 修复：添加所有6个文件
   const filesToUpload = new Map();
-  const cleanCardName = card.filename.replace(/.*[\/\\]/, '').replace('.card', '');
+  const cleanCardName = packageImageId(props.config) + '_' + card.filename.replace(/.*[\/\\]/, '').replace('.card', '');
 
   // 正面图片
   if (savedFiles.front_url) {
@@ -1223,6 +1216,7 @@ const uploadCardInBatch = async (card: ContentPackageCard, updatedPackage: any, 
       original_back_url: uploadedUrls.original_back_url,
       front_thumbnail_url: uploadedUrls.front_thumbnail_url,
       back_thumbnail_url: uploadedUrls.back_thumbnail_url,
+      layout_image_dirty: undefined,
       uploaded_hash: newUploadedHash
     };
   }
@@ -1242,21 +1236,12 @@ const uploadEncounterInBatch = async (encounter: EncounterSet, updatedPackage: a
 
   const onlineName = `${encounter.name.replace(/[^a-zA-Z0-9\u4e00-\u9fa5]/g, '_')}_icon`;
 
-  let imagePath: string;
-  if (encounter.relative_path) {
-    imagePath = encounter.relative_path;
-  } else if (encounter.base64) {
-    imagePath = encounter.base64;
-  } else {
-    return;
-  }
-
+  const imagePath = await exportIcon(encounter.relative_path || encounter.base64 || '');
   let iconUrl: string;
 
   if (selectedHostType === 'local') {
     const workspacePath = await getWorkspaceAbsolutePath();
-    const fileName = `${onlineName}.png`;
-    const fullPath = `${workspacePath}/.encounters/${fileName}`;
+    const fullPath = `${workspacePath}/${encounter.relative_path ? imagePath : `.encounters/${onlineName}.png`}`;
     iconUrl = fullPath.includes(':')
       ? `file:///${fullPath.replace(/\\\\/g, '/')}`
       : `file://${fullPath}`;

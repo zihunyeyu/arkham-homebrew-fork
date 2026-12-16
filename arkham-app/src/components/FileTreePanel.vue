@@ -1,16 +1,16 @@
 <template>
   <div class="file-tree-pane" :style="{ width: typeof width === 'number' ? width + 'px' : width }">
-    <div class="pane-header">
-      <n-space align="center" justify="space-between">
+    <div class="pane-header" @contextmenu="fileTreeData[0] && handleRightClick($event, fileTreeData[0])">
+      <n-space align="center" justify="space-between" style="width: 100%">
         <n-space align="center" size="small">
           <!-- 返回按钮已上移到全局顶栏，这里只留标题 -->
-          <span class="pane-title">{{ $t('workspaceMain.fileTree.title') }}</span>
+          <span class="pane-title" :title="String(fileTreeData[0]?.path || '')">{{ $t('workspaceMain.fileTree.title') }}</span>
         </n-space>
         <n-space align="center" size="small">
           <n-button :title="$t('workspaceMain.fileTree.actions.refresh')" size="tiny" @click="refreshFileTree" class="header-button">
             <n-icon :component="RefreshOutline" />
           </n-button>
-          <n-dropdown trigger="click" :options="createOptions" @select="handleCreateSelect">
+          <n-dropdown trigger="click" :options="rootMenuOptions" @select="handleRootSelect">
             <n-button :title="$t('workspaceMain.fileTree.actions.create')" size="tiny" class="header-button">
               <n-icon :component="AddOutline" />
             </n-button>
@@ -29,9 +29,8 @@
           @keydown.esc.stop="fileQuery = ''" @keydown.enter.stop.prevent="openFirstResult">
           <template #prefix><n-icon :component="SearchOutline" /></template>
         </n-input>
-        <n-space align="center" justify="space-between">
+        <n-space align="center" justify="space-between" :size="4" class="tree-filters">
           <n-space align="center" size="small">
-
             <n-checkbox size="small" v-model:checked="showOnlyBookmarks" :disabled="!hasBookmarkedCards">
               {{ $t('workspaceMain.fileTree.bookmarks.onlyLabel') }}
             </n-checkbox>
@@ -125,27 +124,34 @@
       </n-card>
     </n-modal>
 
-    <!-- 新建卡牌对话框 -->
-    <n-modal v-model:show="showCreateCardDialog">
-      <n-card style="width: 90vw; max-width: 400px" :title="$t('workspaceMain.fileTree.createCard.title')" :bordered="false" size="huge"
-        role="dialog" aria-modal="true">
-        <n-form ref="createCardFormRef" :model="createCardForm" :rules="createCardRules">
-          <n-form-item path="name" :label="$t('workspaceMain.fileTree.createCard.label')">
-            <n-input v-model:value="createCardForm.name"
-              :placeholder="$t('workspaceMain.fileTree.createCard.placeholder')" @keydown.enter="handleCreateCard"
-              clearable />
-          </n-form-item>
-        </n-form>
-        <template #footer>
-          <n-space justify="end">
-            <n-button @click="createBlankTemplate" :disabled="creating">{{ $t('workspaceMain.fileTree.template.blank') }}</n-button>
-            <n-button @click="showCreateCardDialog = false">{{ $t('workspaceMain.fileTree.createCard.cancel')
-            }}</n-button>
-            <n-button type="primary" @click="handleCreateCard" :loading="creating">{{
-              $t('workspaceMain.fileTree.createCard.confirm') }}</n-button>
-          </n-space>
-        </template>
-      </n-card>
+    <!-- 与右键菜单共用同一个目标目录 -->
+    <n-modal v-model:show="showCreateCardDialog" preset="card" style="width: min(440px, 94vw)"
+      :title="$t('workspaceMain.fileTree.createCard.title')" :closable="!creating" :mask-closable="!creating">
+      <n-form ref="createCardFormRef" :model="createCardForm" :rules="createCardRules" @submit.prevent="handleCreateCard">
+        <n-form-item path="name" :label="$t('workspaceMain.fileTree.createCard.label')">
+          <n-input v-model:value="createCardForm.name" :disabled="creating"
+            :placeholder="$t('workspaceMain.fileTree.createCard.placeholder')" clearable>
+            <template #suffix v-if="!createCardForm.name.endsWith('.card')">.card</template>
+          </n-input>
+        </n-form-item>
+        <n-button attr-type="submit" type="primary" block :loading="creating">
+          {{ $t('workspaceMain.fileTree.createCard.confirm') }}
+        </n-button>
+      </n-form>
+      <div class="creation-alternatives">
+        <small>{{ $t('workspaceMain.fileTree.createCard.other') }}</small>
+        <n-button block secondary :disabled="creating" @click="otherCreation('template')">
+          <template #icon><n-icon :component="GridOutline" /></template>
+          {{ $t('workspaceMain.fileTree.template.entry') }}
+        </n-button>
+        <n-button block secondary :disabled="creating" @click="otherCreation('import')">
+          <template #icon><n-icon :component="ImageOutline" /></template>
+          {{ $t('workspaceMain.fileTree.createCard.importImage') }}
+        </n-button>
+        <n-button text :disabled="creating" @click="otherCreation('blankTemplate')">
+          {{ $t('workspaceMain.fileTree.template.blank') }}
+        </n-button>
+      </div>
     </n-modal>
 
     <!-- 重命名对话框 -->
@@ -266,6 +272,8 @@
             <n-text depth="3">{{ $t('workspaceMain.fileTree.quickExport.activeThreads') }}: {{ activeThreads }}</n-text>
           </n-space>
 
+          <WatermarkControl v-if="!batchExporting && !batchExportCompleted" v-model="batchMark"
+            @ready="batchMarkReady = $event" />
           <n-progress v-if="batchExporting" type="line" :percentage="batchExportProgress" :show-indicator="true"
             status="active" :stroke-width="8" :color="'var(--blue)'" />
 
@@ -319,7 +327,7 @@
               {{ $t('workspaceMain.fileTree.quickExport.stop') }}
             </n-button>
             <n-button v-if="!batchExporting && !batchExportCompleted" type="primary" @click="startBatchExport"
-              :disabled="batchExportCards.length === 0">
+              :disabled="batchExportCards.length === 0 || !batchMarkReady">
               {{ $t('workspaceMain.fileTree.quickExport.start') }}
             </n-button>
             <n-button v-if="batchExportCompleted" type="primary" @click="closeBatchExportDialog">
@@ -611,6 +619,8 @@
 </template>
 
 <script setup lang="ts">
+import WatermarkControl from './WatermarkControl.vue';
+import type { WatermarkOptions } from '@/api/types';
 import { ref, h, onMounted, computed, nextTick, onUnmounted, watch, markRaw } from 'vue';
 import VirtualFileTree from './VirtualFileTree.vue';
 import { NIcon, useMessage, NText, NTag } from 'naive-ui';
@@ -660,6 +670,7 @@ const emit = defineEmits<{
   'toggle': [];
   'go-back': [];
   'open-templates': [parent?: string, blankName?: string];
+  'import-card': [parent?: string, filename?: string];
   'file-select': [keys: Array<string | number>, option?: TreeOption];
   'refresh-file-tree': [];
 }>();
@@ -685,7 +696,7 @@ const CARD_TYPE_ICON_MAP = markRaw({
   '调查员': PersonOutline, '调查员背面': SyncOutline, '调查员小卡': PersonOutline,
   '定制卡': ColorPaletteOutline, '故事卡': BookOutline, '诡计卡': WarningOutline,
   '敌人卡': SkullOutline, '地点卡': LocationOutline, '密谋卡': MoonOutline,
-  '场景卡': FilmOutline, '冒险参考卡': BookOutline, '规则小卡': BookOutline
+  '场景卡': FilmOutline, '冒险参考卡': BookOutline, '规则小卡': BookOutline, '遭遇小卡': BookOutline
 } as const);
 
 // 获取CPU核心数
@@ -704,6 +715,8 @@ const copiedFile = ref<{ path: string; name: string; content: string } | null>(n
 // 批量导出相关状态（快速导出）
 const showBatchExportDialog = ref(false);
 const batchExporting = ref(false);
+const batchMark = ref<WatermarkOptions | undefined>({kind:'ffg',opacity:28});
+const batchMarkReady = ref(false);
 const batchExportCompleted = ref(false);
 const batchExportTarget = ref<TreeOption | null>(null);
 const batchExportCards = ref<string[]>([]);
@@ -1031,38 +1044,22 @@ const deleteConfirmText = computed(() => {
   return `${prefix} ${name}`;
 });
 
-// 创建选项
-const createOptions = computed(() => [
-  {
-    label: t('workspaceMain.fileTree.contextMenu.newFolder'),
-    key: 'folder',
-    icon: () => h(NIcon, { component: FolderOutline })
-  },
-  {
-    label: t('workspaceMain.fileTree.contextMenu.newCard'),
-    key: 'card',
-    icon: () => h(NIcon, { component: DocumentOutline })
-  },
-  {
-    label: t('workspaceMain.fileTree.template.entry'),
-    key: 'template',
-    icon: () => h(NIcon, { component: GridOutline })
-  }
-]);
+// Keep the workspace as an operation target without rendering an extra tree level.
+const rootMenuOptions = computed(() => menuForNode(fileTreeData.value[0]));
+const contextMenuOptions = computed(() => menuForNode(contextMenuTarget.value));
 
-// 右键菜单选项
-const contextMenuOptions = computed(() => {
-  if (!contextMenuTarget.value) return [];
+function menuForNode(target?: TreeOption | null) {
+  if (!target) return [];
 
-  const isWorkspace = contextMenuTarget.value.type === 'workspace';
-  const isDirectory = contextMenuTarget.value.type === 'directory';
-  const isCard = contextMenuTarget.value.type === 'card';
+  const isWorkspace = target.type === 'workspace';
+  const isDirectory = target.type === 'directory';
+  const isCard = target.type === 'card';
   const isFile = !isWorkspace && !isDirectory;
-  const isConfigFile = isFile && ['json', 'pack'].includes((contextMenuTarget.value.label as string).split('.').pop()?.toLowerCase() || '');
-  const isImage = contextMenuTarget.value.type === 'image';
+  const isConfigFile = isFile && ['json', 'pack'].includes((target.label as string).split('.').pop()?.toLowerCase() || '');
+  const isImage = target.type === 'image';
 
   const options = [];
-  const isBookmarked = isCard && typeof contextMenuTarget.value.path === 'string' && isPathBookmarked(contextMenuTarget.value.path);
+  const isBookmarked = isCard && typeof target.path === 'string' && isPathBookmarked(target.path);
 
   // 1. 新建卡牌（工作空间和目录）
   if (isWorkspace || isDirectory) {
@@ -1075,6 +1072,11 @@ const contextMenuOptions = computed(() => {
       label: t('workspaceMain.fileTree.template.entry'),
       key: 'create-template',
       icon: () => h(NIcon, { component: GridOutline })
+    });
+    options.push({
+      label: t('workspaceMain.fileTree.createCard.importImage'),
+      key: 'import-card',
+      icon: () => h(NIcon, { component: ImageOutline })
     });
   }
 
@@ -1201,7 +1203,7 @@ const contextMenuOptions = computed(() => {
   }
 
   return options;
-});
+}
 
 // 解析文件名和扩展名
 const parseFileName = (fileName: string) => {
@@ -1550,7 +1552,10 @@ const searchResults = computed(() => {
   const tree = visit(bookmarkedTree.value);
   return { tree, folders, first };
 });
-const displayedTreeData = computed(() => filterActive.value ? searchResults.value.tree : bookmarkedTree.value);
+const displayedTreeData = computed(() => {
+  const tree = filterActive.value ? searchResults.value.tree : bookmarkedTree.value;
+  return tree[0]?.type === 'workspace' ? tree[0].children ?? [] : tree;
+});
 watch(() => filterActive.value ? searchResults.value.folders : [], folders => { searchExpanded.value = folders; });
 
 const openFirstResult = (event: KeyboardEvent) => {
@@ -2213,24 +2218,19 @@ const handleRightClick = (e: MouseEvent, option: TreeOption) => {
   showContextMenu.value = true;
 };
 
-function createBlankTemplate() {
+function otherCreation(kind: 'template' | 'blankTemplate' | 'import') {
+  const parent = contextMenuTarget.value?.path as string | undefined;
+  const name = createCardForm.value.name.trim();
   showCreateCardDialog.value = false;
-  emit('open-templates', contextMenuTarget.value?.path as string | undefined, createCardForm.value.name.trim());
+  if (kind === 'import') emit('import-card', parent, name);
+  else emit('open-templates', parent, kind === 'blankTemplate' ? name : undefined);
 }
 
-// 处理创建选择
-const handleCreateSelect = (key: string) => {
-  if (key === 'folder') {
-    createFolderForm.value.name = '';
-    contextMenuTarget.value = fileTreeData.value[0]; // 默认在根目录创建
-    showCreateFolderDialog.value = true;
-  } else if (key === 'card') {
-    createCardForm.value.name = '';
-    contextMenuTarget.value = fileTreeData.value[0]; // 默认在根目录创建
-    showCreateCardDialog.value = true;
-  } else if (key === 'template') {
-    emit('open-templates');
-  }
+const handleRootSelect = (key: string) => {
+  const root = fileTreeData.value[0];
+  if (!root && key !== 'create-card') return;
+  contextMenuTarget.value = root ?? null;
+  handleContextMenuSelect(key);
 };
 
 // 处理右键菜单选择
@@ -2261,6 +2261,9 @@ const handleContextMenuSelect = (key: string) => {
       break;
     case 'create-template':
       emit('open-templates', contextMenuTarget.value?.path as string | undefined);
+      break;
+    case 'import-card':
+      emit('import-card', contextMenuTarget.value?.path as string | undefined);
       break;
     case 'create-card':
       createCardForm.value.name = '';
@@ -2340,7 +2343,7 @@ const handleCreateFolder = async () => {
 
 // 处理创建卡牌
 const handleCreateCard = async () => {
-  if (!createCardFormRef.value) return;
+  if (!createCardFormRef.value || creating.value) return;
 
   try {
     await createCardFormRef.value.validate();
@@ -2575,10 +2578,9 @@ const exportCardTask = async (cardPath: string): Promise<{ success: boolean, car
     const pathParts = cardPath.split('/');
     pathParts.pop(); // 移除文件名
     const parentPath = pathParts.join('/'); // 重新组合成目录路径
-    const filename = `${cardName}.png`;
-
-    // 导出图片到同目录
-    await CardService.saveCard(cardData, filename, parentPath);
+    await CardService.saveCardEnhanced(cardData, cardName, {
+      parentPath, format: 'PNG', watermark: batchMark.value
+    });
 
     return { success: true, cardName };
   } catch (error) {
@@ -2594,7 +2596,7 @@ const exportCardTask = async (cardPath: string): Promise<{ success: boolean, car
 
 // 多线程快速批量导出
 const startBatchExport = async () => {
-  if (batchExportCards.value.length === 0) return;
+  if (!batchMarkReady.value || batchExportCards.value.length === 0) return;
 
   batchExporting.value = true;
   batchExportedCount.value = 0;
@@ -3341,12 +3343,22 @@ onUnmounted(() => {
 
 // 导出方法供父组件调用
 defineExpose({
-  refreshFileTree, handleCreateSelect,
+  refreshFileTree, createRootCard: () => handleRootSelect('create-card'),
   addCreatedCard: (parent: string | undefined, node: TreeOption) => addNodeToTree(fileTreeData.value, parent, node)
 });
 </script>
 
 <style scoped>
+.creation-alternatives {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.creation-alternatives small { font-size: 13px; color: var(--fg-2); }
+
 /* EP-003: 渐进式加载图标旋转动画 */
 :deep(.icon-spin) {
   animation: icon-spin-animation 1s linear infinite;
@@ -3490,7 +3502,7 @@ defineExpose({
   align-items: center;
   padding: 0 var(--sp3);
   /* mc-i10n 的 panel-head 模式：底色 + 细分割线，强调色只用于选中态 */
-  background: var(--bg-2);
+  background: var(--bg-3);
   color: var(--fg);
   border-bottom: 1px solid var(--line);
 }
@@ -3551,6 +3563,10 @@ defineExpose({
   height: 100%;
 }
 
+.tree-filters :deep(.n-checkbox .n-checkbox__label) {
+  padding: 0 0 0 5px;
+  font-size: var(--fs-xs);
+}
 .file-tree-toolbar {
   flex-direction: column;
   gap: 10px;

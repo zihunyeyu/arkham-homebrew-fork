@@ -1,5 +1,5 @@
 /**
- * BuildQL 子集求值器 —— 只用于 homebrew 里的「导入 cards 校验」预览。
+ * BuildQL 子集求值器 —— 只用于 homebrew 里的「可选卡牌」预览。
  *
  * 支持：
  *   字段 运算 值   （= != == !== ? !? <= >= < >）
@@ -133,7 +133,13 @@ function parseTokens(tokens: Token[]): Node {
     const rhsTok = peek();
     if (!rhsTok) throw new Error(`运算符 ${opTok.v} 后缺少值`);
     pos += 1;
-    return { k: "cmp", field: FIELD_ALIASES[tok.v] || tok.v, op: opTok.v, rhs: rhsTok };
+    const field = FIELD_ALIASES[tok.v] || tok.v;
+    if (!TEXT_LIKE.has(field) && !["type", "faction", "level", "xp", "id", "cost", "permanent", "exceptional", "myriad", "unique", "pack", "uses", "tag"].includes(field))
+      throw new Error(`暂不支持字段 ${tok.v}`);
+    if (rhsTok.t === "regex") new RegExp(rhsTok.v, "i");
+    if (!["string", "number", "bool", "null", "regex", "ident"].includes(rhsTok.t))
+      throw new Error("缺少查询值");
+    return { k: "cmp", field, op: opTok.v, rhs: rhsTok.t === "ident" ? {t: "string", v: rhsTok.v} : rhsTok };
   };
 
   const parseAnd = (): Node => {
@@ -160,10 +166,17 @@ function parseTokens(tokens: Token[]): Node {
 }
 
 function fieldValues(card: BuildqlCard, field: string): unknown[] {
-  const raw = field === "type" ? (card.type_code ?? card.type) : field === "faction" ? (card.faction_code ?? card.faction) : card[field];
+  const fields: Record<string, unknown> = {
+    type: card.type_code ?? card.type, faction: card.factions ?? [card.faction_code ?? card.faction, card.faction2_code, card.faction3_code].filter(Boolean),
+    level: card.level ?? card.xp, trait: card.traitsList ?? card.traits ?? card.trait, id: card.code ?? card.id,
+    slot: card.slots ?? card.slot, uses: card.usesList ?? card.uses, tag: card.tagsList ?? card.tags,
+    pack: card.pack_code, unique: card.is_unique,
+  };
+  const raw = fields[field] ?? card[field];
   const en = card[`real_${field}`];
-  const vals = [raw];
+  const vals = [raw].flat();
   if (TEXT_LIKE.has(field) && en != null && en !== raw) vals.push(en);
+  if (field !== "trait" && field !== "slot") return vals;
   return vals.flatMap((v) => (typeof v === "string" && /[.;,]/.test(v) ? [v, ...v.split(/[.;,]\s*/)] : [v]));
 }
 
@@ -171,12 +184,13 @@ function asString(v: unknown): string {
   return v == null ? "" : String(v);
 }
 
-function compare(values: unknown[], op: string, rhs: Token): boolean {
+function compare(values: unknown[], op: string, rhs: Token, field: string): boolean {
   const negate = op.startsWith("!");
   const base = negate ? op.slice(1) : op;
 
   const matchOne = (v: unknown): boolean => {
     if (rhs.t === "null") return v == null;
+    if (v == null && rhs.t !== "bool") return false;
     if (base === "<" || base === "<=" || base === ">" || base === ">=") {
       const n = Number(v);
       const m = rhs.t === "number" ? rhs.v : Number(rhs.t === "string" ? rhs.v : NaN);
@@ -190,14 +204,15 @@ function compare(values: unknown[], op: string, rhs: Token): boolean {
       const b = v === true;
       return base === "==" ? b === rhs.v : b === rhs.v;
     }
+    if (rhs.t === "number") return Number(v) === rhs.v;
     if (rhs.t === "regex") {
       const re = new RegExp(rhs.v, "i");
       return re.test(asString(v));
     }
-    const needle = rhs.t === "string" ? rhs.v : rhs.t === "number" ? String(rhs.v) : "";
+    const needle = rhs.t === "string" ? rhs.v : "";
     const hay = asString(v).toLowerCase();
     const needleLower = needle.toLowerCase();
-    if (base === "==") return hay === needleLower;
+    if ((base === "==" || base === "??") && field !== "text") return hay === needleLower;
     // 多值列表里的任一命中
     return hay.includes(needleLower);
   };
@@ -207,9 +222,9 @@ function compare(values: unknown[], op: string, rhs: Token): boolean {
 }
 
 function evaluateNode(node: Node, card: BuildqlCard): boolean {
+  if (node.k === "cmp") return compare(fieldValues(card, node.field), node.op, node.rhs, node.field);
   if (node.k === "and") return evaluateNode(node.l, card) && evaluateNode(node.r, card);
-  if (node.k === "or") return evaluateNode(node.l, card) || evaluateNode(node.r, card);
-  return compare(fieldValues(card, node.field), node.op, node.rhs);
+  return evaluateNode(node.l, card) || evaluateNode(node.r, card);
 }
 
 /** 编译一条查询，返回 (card) => boolean；语法不支持时抛错 */

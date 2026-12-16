@@ -4,6 +4,14 @@
     <div class="language-config-header">
       <h2>{{ $t('languageConfig.title') }}</h2>
       <div class="header-actions">
+        <n-button @click="showGlossary = true">
+          <template #icon><n-icon :component="BookOutline" /></template>
+          {{ locale === 'en' ? 'Glossary' : '词汇库' }}
+        </n-button>
+        <n-button @click="showLocalizer = true">
+          <template #icon><n-icon :component="LanguageOutline" /></template>
+          {{ $t('workspaceMain.fileTree.createCard.importImage') }}
+        </n-button>
         <n-button type="primary" @click="showAddDialog = true" size="large">
           <template #icon>
             <n-icon :component="AddOutline" />
@@ -234,6 +242,9 @@
       </template>
     </n-modal>
 
+    <GlossaryDialog v-if="showGlossary" :languages="languages" @close="showGlossary = false" />
+    <NovellaLocalizer v-if="showLocalizer" @close="showLocalizer = false" @open-card="emit('open-card', $event)" />
+
     <!-- 加载遮罩 -->
     <div v-if="loading" class="loading-overlay">
       <n-spin size="large" />
@@ -242,11 +253,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { defineAsyncComponent, computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { readPosition, remember } from '@/utils/workspaceSession';
 import { useMessage } from 'naive-ui';
 import { useI18n } from 'vue-i18n';
 import {
   AddOutline,
+  BookOutline,
   RefreshOutline,
   TrashOutline,
   LanguageOutline,
@@ -258,7 +271,12 @@ import {
 import { LanguageConfigService } from '@/api';
 import type { LanguageConfigItem, LanguageFontsConfig } from '@/api/types';
 
-const { t } = useI18n();
+const GlossaryDialog = defineAsyncComponent(() => import('@/components/GlossaryDialog.vue'));
+const showGlossary = ref(false);
+const NovellaLocalizer = defineAsyncComponent(() => import('@/components/NovellaLocalizer.vue'));
+const emit = defineEmits<{ 'open-card': [filename: string] }>();
+const showLocalizer = ref(false);
+const { t, locale } = useI18n();
 const message = useMessage();
 
 const languages = ref<LanguageConfigItem[]>([]);
@@ -267,6 +285,7 @@ const fonts = ref<string[]>([]);
 const loading = ref<boolean>(false);
 const saving = ref<boolean>(false);
 const activeIndex = ref<number>(0);
+watch(activeIndex, index => remember({ language: languages.value[index]?.code || '' }));
 
 // 新增语言对话框
 const showAddDialog = ref<boolean>(false);
@@ -353,7 +372,11 @@ const loadLanguageConfig = async () => {
       texts: { ...(item.texts || {}) },
     }));
 
-    if (!languages.value.length) {
+    const last = readPosition()?.language;
+    const restored = languages.value.findIndex(language => language.code === last);
+    if (restored >= 0) {
+      activeIndex.value = restored;
+    } else if (!languages.value.length) {
       activeIndex.value = -1;
     } else if (activeIndex.value < 0 || activeIndex.value >= languages.value.length) {
       activeIndex.value = 0;
@@ -505,7 +528,11 @@ onUnmounted(() => {
   background: var(--bg-3);
   color: var(--fg);
   border-bottom: 1px solid var(--line);
-  height: var(--topbar-h);
+  min-height: var(--topbar-h);
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  box-sizing: border-box;
+  padding-block: 8px;
 }
 
 .language-config-header h2 {
@@ -516,6 +543,7 @@ onUnmounted(() => {
   color: var(--fg);
 }
 
+.header-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .header-actions .n-button {
   height: 32px;
 }

@@ -12,75 +12,71 @@
           {{ languages.find(item => item.key === locale)?.label }}
         </button>
       </n-dropdown>
-      <button class="tool-button" :title="t(isDark ? 'workspace.topbar.toLight' : 'workspace.topbar.toDark')"
+      <button class="tool-button" :aria-label="t(isDark ? 'workspace.topbar.toLight' : 'workspace.topbar.toDark')" :title="t(isDark ? 'workspace.topbar.toLight' : 'workspace.topbar.toDark')"
         @click="emit('toggle-theme')">
         <n-icon :component="isDark ? SunnyOutline : MoonOutline" size="18" />
       </button>
     </header>
     <main class="portal-main">
-      <div class="portal-book">
-        <section class="portal-cover">
-          <h1>{{ t('home.title') }}</h1>
-          <p>Arkham Horror</p>
-        </section>
-        <section class="portal-panel">
-          <div class="launch-row">
-            <div>
-              <h2>{{ t('home.start') }}</h2>
-              <p class="portal-note">{{ t('home.actions.openProjectDesc') }}</p>
-            </div>
-            <button class="portal-action" @click="openProject()" :disabled="busy || !online">
-              <n-icon size="21" :component="FolderOpenOutline" />
-              {{ t(selecting ? 'home.actions.selecting' : 'home.actions.openProject') }}
+      <section class="portal-cover">
+        <!-- https://cdn.svc.asmodee.net/production-fantasyflightgames/uploads/image-converter/2026/09/FFG_AHC100_Hero-Slider.webp -->
+        <img class="portal-art" src="../assets/ffg-ahc100.webp" alt="" width="1920" height="1080" fetchpriority="high" />
+        <p class="portal-series">Arkham Horror: The Card Game</p>
+        <h1>{{ t('home.title') }}</h1>
+        <p class="portal-note">{{ t('home.actions.openProjectDesc') }}</p>
+        <button class="portal-action" @click="openProject()" :disabled="busy || !online">
+          <n-icon size="21" :component="FolderOpenOutline" />
+          {{ t(selecting ? 'home.actions.selecting' : 'home.actions.openProject') }}
+        </button>
+        <a class="portal-source" target="_blank" rel="noopener noreferrer"
+          href="https://www.fantasyflightgames.com/productline/arkham-horror-the-card-game/">
+          {{ t('home.artwork') }} · Fantasy Flight Games ↗
+        </a>
+      </section>
+      <section class="portal-panel">
+        <button v-if="currentProject && !recent.some(dir => dir.path === currentProject?.path)"
+          class="resume" :title="currentProject.path" :disabled="busy" @click="openProject(currentProject)">
+          {{ t('home.resume', { name: currentProject.name }) }}
+        </button>
+        <div class="portal-heading">
+          <h2>{{ t('home.recentProjects.title') }}</h2>
+          <n-popconfirm v-if="recent.length" @positive-click="clearRecent()">
+            <template #trigger>
+              <button class="clear" :disabled="busy || !online">
+                <n-icon :component="TrashOutline" />{{ t('home.recentProjects.clearRecords') }}
+              </button>
+            </template>
+            {{ t('home.confirmClear') }}
+          </n-popconfirm>
+        </div>
+        <div class="recent-list portal-grid" aria-live="polite">
+          <div class="empty" v-if="loading"><n-spin size="small" />{{ t('home.recentProjects.loading') }}</div>
+          <div class="empty" v-else-if="!online || loadFailed">
+            <n-icon size="32" :component="CloudOfflineOutline" />
+            {{ t(online ? 'common.messages.operationFailed' : 'home.messages.serviceOffline') }}
+            <button class="retry" @click="refresh(true)">{{ t('home.retry') }}</button>
+          </div>
+          <div v-else-if="!recent.length" class="empty">
+            <n-icon size="38" :component="AlbumsOutline" />
+            {{ t('home.recentProjects.emptyState') }}
+          </div>
+          <div v-else class="recent-row portal-tile" v-for="dir in recent" :key="dir.path">
+            <button class="recent-open" :title="dir.path" @click="openProject(dir)" :disabled="busy">
+              <span class="portal-glyph"><n-icon size="23" :component="FolderOutline" /></span>
+              <span class="info">
+                <strong>{{ dir.name }}</strong>
+                <span>{{ dir.path }}</span>
+                <time>{{ dir.formatted_time }}</time>
+                <span class="recent-card" v-if="lastCard(dir.path)">{{ t('home.lastCard', { name: lastCard(dir.path) }) }}</span>
+              </span>
+            </button>
+            <button class="remove" :title="t('home.remove', {name: dir.name})"
+              :disabled="busy" @click="clearRecent(dir.path)">
+              <n-icon size="17" :component="CloseOutline" />
             </button>
           </div>
-          <button v-if="currentProject && !recent.some(dir => dir.path === currentProject?.path)"
-            class="resume" :title="currentProject.path" :disabled="busy" @click="openProject(currentProject)">
-            {{ t('home.resume', { name: currentProject.name }) }}
-          </button>
-          <div class="recent-heading">
-            <h3>{{ t('home.recentProjects.title') }}</h3>
-            <n-popconfirm v-if="recent.length" @positive-click="clearRecent()">
-              <template #trigger>
-                <button class="clear" :disabled="busy || !online">
-                  <n-icon :component="TrashOutline" />{{ t('home.recentProjects.clearRecords') }}
-                </button>
-              </template>
-              {{ t('home.confirmClear') }}
-            </n-popconfirm>
-          </div>
-          <div class="recent-list" aria-live="polite">
-            <div class="empty" v-if="loading"><n-spin size="small" />{{ t('home.recentProjects.loading') }}</div>
-            <div class="empty" v-else-if="!online || loadFailed">
-              <n-icon size="32" :component="CloudOfflineOutline" />
-              {{ t(online ? 'common.messages.operationFailed' : 'home.messages.serviceOffline') }}
-              <button class="retry" @click="refresh(true)">{{ t('home.retry') }}</button>
-            </div>
-            <div v-else-if="!recent.length" class="empty">
-              <n-icon size="38" :component="AlbumsOutline" />
-              {{ t('home.recentProjects.emptyState') }}
-            </div>
-            <div v-else class="recent-row" v-for="dir in recent" :key="dir.path">
-              <button class="recent-open" :title="dir.path" @click="openProject(dir)" :disabled="busy">
-                <span class="folder"><n-icon size="23" :component="FolderOutline" /></span>
-                <span class="info">
-                  <strong>{{ dir.name }}</strong>
-                  <span>{{ dir.path }}</span>
-                  <span class="recent-card" v-if="lastCard(dir.path)">{{ t('home.lastCard', { name: lastCard(dir.path) }) }}</span>
-                </span>
-                <span class="recent-date">
-                  <time>{{ dir.formatted_time }}</time>
-                </span>
-                <n-icon size="17" :component="ChevronForwardOutline" />
-              </button>
-              <button class="remove" :title="t('home.remove', {name: dir.name})"
-                :disabled="busy" @click="clearRecent(dir.path)">
-                <n-icon size="17" :component="CloseOutline" />
-              </button>
-            </div>
-          </div>
-        </section>
-      </div>
+        </div>
+      </section>
     </main>
     <LanguageWelcomeModal v-model:show="welcome" @language-selected="changeLanguage($event, true)" />
   </div>
@@ -91,7 +87,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useMessage } from 'naive-ui'
 import {
-  AlbumsOutline, ChevronForwardOutline, CloseOutline, CloudOfflineOutline, FolderOpenOutline,
+  AlbumsOutline, CloseOutline, CloudOfflineOutline, FolderOpenOutline,
   FolderOutline, LanguageOutline, MoonOutline, SunnyOutline, TrashOutline
 } from '@vicons/ionicons5'
 import { DirectoryService } from '@/api/directory-service'
@@ -229,40 +225,32 @@ onUnmounted(() => window.clearInterval(timer))
 </script>
 
 <style scoped>
-.portal { --cover: url('../assets/arkham.svg'); }
-.launch-row { display:grid; gap:18px; }
-.launch-row .portal-note { margin-bottom:0; }
-.recent-card { color:var(--blue); }
-.recent-date { font-size:13px; }
+.portal { --art-focus: 50% 19%; --mobile-focus: 61% 40%; }
 .language { padding: 0 12px; }
-.service, .clear, .remove, .recent-heading, .recent-open, .recent-row { display: flex; align-items: center; }
-.service { gap: 9px; margin-right: 10px; color: var(--fg-2); font-size: var(--fs-sm); }
-.service::before { content:""; width: 8px; height: 8px; background: var(--red); border-radius: 50%; }
-.online::before { background: #1ca37a; box-shadow: 0 0 0 4px var(--green-bg); }
-.recent-heading { justify-content: space-between; margin: 28px 0 10px; }
-.recent-heading h3 { margin:0; font-size: var(--fs-read); }
-.clear { gap: 6px; color: var(--fg-3); font-size: var(--fs-sm); }
-.recent-list { max-height:clamp(170px,32vh,340px); overflow:auto; border-top: 1px solid var(--line); }
+.service, .clear, .remove, .recent-open { display:flex; align-items:center; }
+.service { gap:9px; margin-right:10px; font-size:var(--fs-sm); }
+.service::before { content:""; width:8px; height:8px; background:#ff8992; border-radius:50%; }
+.online::before { background:#6fe8bb; box-shadow:0 0 0 4px #55e4b62b; }
+.clear { gap:6px; color:var(--fg-3); font-size:var(--fs-sm); }
 .empty {
-  display: grid; justify-items: center; align-content: center; gap: 10px;
-  color: var(--fg-3); text-align: center; min-height: 128px; padding: 12px;
+  display:grid; justify-items:center; align-content:center; gap:10px; grid-column:1/-1;
+  color:var(--fg-3); text-align:center; min-height:128px; padding:12px;
 }
-.resume { color: var(--blue); margin-top: 12px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.retry { color: var(--blue); font-weight: 600; }
-.recent-row { border-bottom: 1px solid var(--line); }
-.recent-row:hover, .recent-row:focus-within { background: var(--bg-3); }
-.recent-open { gap: 13px; min-width: 0; text-align: left; padding: 14px 0 14px 8px; flex: 1; color: var(--fg-3); }
-.folder { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 6px; background: var(--blue-bg); color: var(--blue); }
-.info { display: grid; gap: 2px; min-width: 0; flex: 1; font-size: 12px; }
-.info strong { font-size: 15px; color: var(--fg); }
-.info > * { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.remove { color: var(--fg-3); padding: 12px 10px; }
-.remove:hover, .clear:hover { color: var(--red); }
-.recent-open:focus-visible { outline-offset: -3px; border-radius: 10px; }
-@media (max-width: 800px) {
-  .recent-date { display:none; }
-  .recent-heading { margin-top: 24px; }
-  .service { font-size: 0; margin: 0; gap: 0; }
-  .language { padding: 0 7px; }
+.resume { display:block; color:var(--blue); margin:0 0 18px; max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.retry { color:var(--blue); font-weight:600; }
+.recent-open { gap:16px; min-width:0; text-align:left; padding:22px 40px 22px 20px; flex:1; color:var(--fg-3); }
+.info { display:grid; grid-template-columns:minmax(0,1fr); gap:4px; min-width:0; flex:1; font-size:13px; }
+.info strong { font-size:17px; color:var(--fg); }
+.info > * { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.info time { font-size:12px; }
+.recent-card { color:var(--blue); }
+.remove { position:absolute; top:8px; right:6px; color:var(--fg-3); padding:9px; }
+.remove:hover, .clear:hover { color:var(--red); }
+.recent-open:focus-visible { outline-offset:-3px; border-radius:6px; }
+@media (max-width:760px) {
+  .service { font-size:0; margin:0; gap:0; }
+  .language { padding:0 7px; }
+  .recent-open { padding:14px 40px 14px 14px; gap:12px; }
+  .info strong { font-size:15px; }
 }
 </style>

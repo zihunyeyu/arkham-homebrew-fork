@@ -1,7 +1,9 @@
 <template>
   <div class="workspace-container">
     <!-- 左侧侧边导航栏 -->
-    <WorkspaceSidebar 
+    <WorkspaceSidebar
+      v-model:collapsed="collapsed"
+      :files-open="activeTab === 'workspace' && panels.fileTree"
       :active-item="activeTab"
       @item-select="handleTabSelect"
       @go-back="goBack"
@@ -17,9 +19,7 @@
             </svg>
           </button>
           <nav class="topbar-crumbs">
-            <span class="crumb-project">{{ projectName || t('workspace.sidebar.title') }}</span>
-            <span class="crumb-sep">/</span>
-            <span class="crumb-current">{{ activeLabel }}</span>
+            <span class="crumb-current" :title="projectPath || projectName">{{ activeLabel }}</span>
             <template v-if="activeTab === 'workspace' && currentFile">
               <span class="crumb-sep">/</span>
               <span class="crumb-file" :title="currentFile">{{ currentFile }}</span>
@@ -27,6 +27,7 @@
           </nav>
         </div>
         <div class="topbar-right">
+          <div id="workspace-card-actions" v-show="activeTab === 'workspace'"></div>
           <!-- 面板开关：只有工作区页需要，且移动端以弹层显示 -->
           <template v-if="activeTab === 'workspace'">
             <button class="topbar-icon panel-toggle" :aria-pressed="panels.fileTree" :class="{ 'is-on': panels.fileTree }"
@@ -42,7 +43,7 @@
               @click="togglePanel('preview')">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <rect x="3" y="4" width="18" height="16" rx="2"/>
-                <line x1="15" y1="4" x2="15" y2="20"/>
+                <rect x="7" y="7" width="10" height="10" rx="1" fill="currentColor" stroke="none"/>
               </svg>
             </button>
           </template>
@@ -60,6 +61,7 @@
 
       <div class="workspace-main">
         <WorkspaceMain v-show="activeTab === 'workspace'" ref="mainRef"
+          v-model:collapsed="collapsed"
           :active="activeTab === 'workspace'"
           :mode="mode"
           :project-path="projectPath"
@@ -78,7 +80,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, markRaw, defineAsyncComponent } from 'vue';
+import { ref, computed, markRaw, defineAsyncComponent, watch } from 'vue';
+import { readPosition, remember } from '@/utils/workspaceSession';
 import { useI18n } from 'vue-i18n';
 import WorkspaceSidebar from '@/components/WorkspaceSidebar.vue';
 import WorkspaceMain from './workspace/WorkspaceMain.vue';
@@ -117,7 +120,8 @@ const NAV_LABELS: Record<string, string> = {
 const isDark = computed(() => props.isDark === true);
 
 // 当前活跃的标签页，默认显示工作区主页面
-const activeTab = ref('workspace');
+const activeTab = ref(readPosition()?.section || 'workspace');
+watch(activeTab, section => remember({ section }), { flush: 'sync' });
 
 const activeLabel = computed(() => t(NAV_LABELS[activeTab.value] || NAV_LABELS.workspace));
 
@@ -125,6 +129,8 @@ const activeLabel = computed(() => t(NAV_LABELS[activeTab.value] || NAV_LABELS.w
 const currentFile = ref('');
 
 // 工作区面板开关：状态由 WorkspaceMain 广播，操作通过 ref 调回去
+const collapsed = ref(localStorage.getItem('arkham-app-rail-collapsed') === '1');
+watch(collapsed, value => localStorage.setItem('arkham-app-rail-collapsed', value ? '1' : '0'));
 const mainRef = ref<any>(null);
 const panels = ref({ fileTree: true, preview: true });
 
@@ -202,6 +208,7 @@ const goBack = () => mainRef.value?.requestExit();
   box-sizing: border-box;
 }
 
+.topbar-back { flex: none; }
 .topbar-left {
   display: flex;
   align-items: center;
@@ -216,10 +223,10 @@ const goBack = () => mainRef.value?.requestExit();
   justify-content: center;
   width: var(--h-ctl-sm);
   height: var(--h-ctl-sm);
-  border-radius: var(--r-sm);
+  border-radius: var(--r);
   border: 1px solid var(--line-2);
   background: transparent;
-  color: var(--fg-3);
+  color: var(--fg-2);
   cursor: pointer;
   transition: background var(--dur) var(--ease), color var(--dur) var(--ease),
     border-color var(--dur) var(--ease);
@@ -231,7 +238,10 @@ const goBack = () => mainRef.value?.requestExit();
   color: var(--blue);
 }
 
+#workspace-card-actions { display: flex; align-items: center; gap: var(--sp2); }
+#workspace-card-actions:empty { display: none; }
 .topbar-right {
+  flex: none;
   display: flex;
   align-items: center;
   gap: var(--sp2);
@@ -250,14 +260,6 @@ const goBack = () => mainRef.value?.requestExit();
   gap: var(--sp2);
   min-width: 0;
   font-size: var(--fs-sm);
-}
-
-.crumb-project {
-  color: var(--fg-2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 40vw;
 }
 
 .crumb-sep {
@@ -300,7 +302,8 @@ const goBack = () => mainRef.value?.requestExit();
     padding: 0 var(--sp3);
   }
 
-  .crumb-project,
+  .topbar-right, #workspace-card-actions, .topbar-left { gap: 5px; }
+  .topbar-crumbs:has(.crumb-file) .crumb-current { display: none; }
   .crumb-sep {
     display: none;
   }

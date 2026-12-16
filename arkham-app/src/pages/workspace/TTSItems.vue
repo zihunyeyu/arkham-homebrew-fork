@@ -40,7 +40,7 @@
       </div>
 
       <!-- 右侧内容包编辑器 -->
-      <PackageEditor v-if="selectedPackage" :key="selectedPackage.path" :package="selectedPackage" :saving="saving"
+      <PackageEditor ref="editor" v-if="selectedPackage" :key="selectedPackage.path" :package="selectedPackage" :saving="saving"
         @save="savePackage" @update:package="updateSelectedPackage" @open-card="handleOpenCard" />
 
       <!-- 当没有选择内容包时显示的提示 -->
@@ -184,7 +184,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed } from 'vue';
+import { ref, onMounted, onUnmounted, computed, watch } from 'vue';
+import { readPosition, remember } from '@/utils/workspaceSession';
 import {
   useMessage,
   type FormInst,
@@ -239,6 +240,7 @@ const deleting = ref(false);
 // 内容包相关
 const packageList = ref<ContentPackageFile[]>([]);
 const selectedPackage = ref<ContentPackageFile | null>(null);
+watch(() => selectedPackage.value?.path, pack => remember({pack: pack || ''}), { flush: 'sync' });
 
 // 新建内容包表单
 const showCreatePackageDialog = ref(false);
@@ -365,6 +367,10 @@ const loadPackages = async (notify = false) => {
       packageList.value = [];
     }
 
+    if (!selectedPackage.value && !notify) {
+      const last = readPosition()?.pack;
+      selectedPackage.value = packageList.value.find(item => item.path === last) || null;
+    }
     if (notify) message.success(t('contentPackage.messages.refreshSuccess'));
   } catch (error) {
     console.error('加载内容包列表失败:', error);
@@ -388,6 +394,7 @@ const findContentPackageNode = (node: any): any => {
 
 // 选择内容包
 const selectPackage = async (pkg: ContentPackageFile) => {
+  if (editor.value && !await editor.value.beforeTabChange()) return;
   selectedPackage.value = pkg;
 };
 
@@ -526,6 +533,7 @@ const closeCreateDialog = () => {
 };
 
 // 保存内容包
+const editor = ref<InstanceType<typeof PackageEditor>>()
 const savePackage = async (silent: boolean = false) => {
   if (!selectedPackage.value) return;
   saving.value = true;
@@ -591,7 +599,7 @@ const handleKeydown = (event: KeyboardEvent) => {
   if ((event.ctrlKey || event.metaKey) && event.code === 'KeyS') {
     event.preventDefault();
     if (selectedPackage.value && !saving.value) {
-      savePackage(false); // 手动保存，显示提示
+      editor.value?.handleSave();
     }
   }
 };

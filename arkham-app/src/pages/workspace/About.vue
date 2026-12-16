@@ -372,8 +372,8 @@ const copyToClipboard = async (text: string) => {
 }
 
 .copy-btn {
-  background: var(--green);
-  color: white;
+  background: var(--action);
+  color: var(--on-action);
   border: none;
   padding: 0.5rem 1rem;
   border-radius: 6px;
@@ -384,7 +384,7 @@ const copyToClipboard = async (text: string) => {
 }
 
 .copy-btn:hover {
-  background: var(--green);
+  background: var(--action-hover);
 }
 
 .features-grid {
@@ -501,7 +501,7 @@ const copyToClipboard = async (text: string) => {
   top: 2rem;
   right: 2rem;
   background: var(--green);
-  color: white;
+  color: var(--bg-2);
   padding: 0.75rem 1.5rem;
   border-radius: 8px;
   font-weight: 500;

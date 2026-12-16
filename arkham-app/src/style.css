@@ -53,3 +53,10 @@ pre {
 @supports (height: 100dvh) {
   html body #app { height: 100dvh; }
 }
+
+/* bin/build_text_icons.py 仅将 25 个卡牌符号映射到渲染器字形，正文其余字符沿用原字体。 */
+@font-face {
+  font-family: 'ArkhamTextIcons';
+  src: url('./assets/arkham-text-icons.woff2') format('woff2');
+  font-display: swap;
+}

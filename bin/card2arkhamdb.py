@@ -49,6 +49,7 @@ class Card2ArkhamDBConverter:
         "双手": "Hand x2",
         "法术": "Arcane",
         "双法术": "Arcane x2",
+        "头部": "Head",
         "塔罗": "Tarot"
     }
 
@@ -446,6 +447,7 @@ class Card2ArkhamDBConverter:
             "👹": "[elder_thing]",
             "🐙": "[auto_fail]",
             "⭐": "[elder_sign]",
+            "📖": "[codex]", "<抄本>": "[codex]", "<codex>": "[codex]",
             "⭕": "[reaction]",
             "➡️": "[action]",
             "⚡": "[free]",
@@ -718,6 +720,7 @@ class Card2ArkhamDBConverter:
         Card格式:
             -1: 无费用（-）
             -2: X费用
+            -5: 梦境（Dreaming）
             ≥0: 具体数值
 
         ArkhamDB格式:
@@ -725,6 +728,7 @@ class Card2ArkhamDBConverter:
             -2: X费用
             -3: *费用
             -4: ?费用
+            -5: 梦境（Dreaming）
             ≥0: 具体数值
         """
         cost = self.card_data.get("cost")

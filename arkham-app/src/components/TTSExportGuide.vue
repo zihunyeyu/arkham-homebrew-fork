@@ -915,12 +915,12 @@ watch(() => props.deck.ttsInfo, (newInfo) => {
     justify-content: flex-start;
     padding: 1rem 2rem;
     background: var(--blue);
-    color: white;
+    color: var(--bg-2);
     box-shadow: 0 4px 20px var(--blue-line);
 }
 
 .back-button {
-    color: white !important;
+    color: var(--bg-2) !important;
     font-size: 0.9rem;
 }
 
@@ -968,13 +968,13 @@ watch(() => props.deck.ttsInfo, (newInfo) => {
 
 .progress-item.active .step-number {
     background: var(--blue);
-    color: white;
+    color: var(--bg-2);
     transform: scale(1.1);
 }
 
 .progress-item.completed .step-number {
     background: var(--green);
-    color: white;
+    color: var(--bg-2);
 }
 
 .step-label {

@@ -32,3 +32,8 @@ text_box_cache.json
 *.log
 .workflow
 .cache
+
+# 本地卡图归档、导出与临时校样
+output
+tmp
+.env

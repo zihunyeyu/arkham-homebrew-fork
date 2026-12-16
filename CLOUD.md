@@ -21,4 +21,4 @@ npm ci
 npm run dev
 ```
 
-Vite 开发服务器将 API 代理到本机 5000 端口。更新服务使用的静态页面时，在 arkham-app 下运行 npm run build -- --outDir ../static。在仓库根目录运行 .venv/bin/python -m unittest discover -s tests 验证后端。
+Vite 开发服务器将 API 代理到本机 5000 端口。更新服务使用的静态页面时，在 arkham-app 下运行 npm run build -- --outDir ../static。在仓库根目录运行 `.venv/bin/python -m compileall -q server.py bin localizer` 检查后端语法。

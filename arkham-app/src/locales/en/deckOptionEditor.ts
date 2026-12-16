@@ -9,8 +9,18 @@ export default {
   exclusiveGroupPlaceholder: 'Only one option of the group may be used',
   virtualField: 'Virtual row',
   buildqlCheatsheet: 'Fields: text / trait / type / faction / level / permanent / myriad / slot; operators: = != ? !? == !== & | (); regex as /…/.',
-  buildqlImportCards: 'Import cards to verify',
-  buildqlCardsLoaded: '{n} cards loaded',
+  pool: {
+    title: 'Eligible cards', load: 'Import cards.json', reset: 'Reload', workspace: 'Workspace', local: 'Local',
+    missing: 'Import cards.json or place it at the workspace root and reload.',
+    invalid: 'Check the JSON file and the codes, names, types and levels of player cards.',
+    blocked: 'These cards are excluded by this rule and do not count toward eligible cards.',
+    summary: '{n} / {total} player cards match', excluded: '{n} excluded', all: 'All rules',
+    hint: 'First matching rule wins. Limits apply to decks and do not truncate this list.',
+    choice: 'All branches', limit: 'Limit {n}', review: 'Check traits', noRules: 'Add a deck option first.',
+    query: 'Name, code, trait or text', type: 'Type', level: 'Level', faction: 'Faction',
+    empty: 'No matches', error: 'Check the rule or verify it in arkham.build.',
+    results: '{n} cards shown', open: 'Open in arkham.build'
+  },
   buildqlNotVerified: 'not verified',
   buildqlNotHint: 'This is an exclusion (not): write a positive match — matching cards are forbidden, e.g. trait = /courage/. Using != turns it into a grant.',
   buildqlAdd: 'Add',
@@ -167,6 +177,7 @@ export default {
     accessory: 'Accessory',
     body: 'Body',
     ally: 'Ally',
+    head: 'Head',
     tarot: 'Tarot',
     sanity: 'Sanity',
     health: 'Health'

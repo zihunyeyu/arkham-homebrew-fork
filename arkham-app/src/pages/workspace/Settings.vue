@@ -10,6 +10,22 @@
       </div>
 
       <div v-else class="settings-sections">
+        <section class="settings-section ai-entry">
+          <div>
+            <h3>{{ aiTitle }}</h3>
+            <p>{{ locale === 'en' ? 'Translate card text with a local model or cloud API. Review prompts and set terminology for this workspace.'
+              : '用本地模型或云端 API 翻译卡牌文本，查看提示词并设置当前工作区的术语。' }}</p>
+          </div>
+          <n-button type="primary" secondary @click="aiOpen = true">
+            <template #icon><n-icon :component="OptionsOutline" /></template>
+            {{ locale === 'en' ? 'AI settings' : '配置 AI' }}
+          </n-button>
+        </section>
+        <n-modal v-model:show="aiOpen" preset="card" style="width:min(640px,94vw);max-height:92dvh;overflow:auto"
+          :title="aiTitle" :closable="!aiBusy" :mask-closable="false" :close-on-esc="!aiBusy">
+          <AiSettings v-if="aiOpen" @busy="aiBusy = $event" />
+        </n-modal>
+
         <!-- GitHub图床设置 -->
         <div class="settings-section">
           <h3>{{ $t('settings.sections.github.title') }}</h3>
@@ -88,8 +104,12 @@
               <button @click="refreshDirectories" :disabled="refreshingDirs" class="refresh-btn">
                 {{ refreshingDirs ? $t('common.buttons.loading') : $t('common.buttons.refresh') }}
               </button>
+              <CardIconEditor kind="encounter" :disabled="selectedEncounterGroupsDir !== savedEncounterDir" @saved="refreshDirectories" />
             </div>
-            <span v-if="selectedEncounterGroupsDir" class="setting-description">
+            <span v-if="selectedEncounterGroupsDir !== savedEncounterDir" class="setting-description">
+              {{ $t('cardEditor.icons.saveDirectory') }}
+            </span>
+            <span v-else-if="selectedEncounterGroupsDir" class="setting-description">
               {{ $t('settings.sections.workspace.relativePath', { path: selectedEncounterGroupsDir }) }}
             </span>
           </div>
@@ -106,6 +126,7 @@
               <button @click="refreshDirectories" :disabled="refreshingDirs" class="refresh-btn">
                 {{ refreshingDirs ? $t('common.buttons.loading') : $t('common.buttons.refresh') }}
               </button>
+              <CardIconEditor kind="footer" :value="selectedFooterIcon" @saved="useFooterIcon" />
             </div>
             <span class="setting-description">{{ $t('settings.sections.workspace.footerIconDesc') }}</span>
             <span v-if="selectedFooterIcon" class="setting-description">
@@ -160,7 +181,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted, onUnmounted, watch } from 'vue'; // 添加 onUnmounted
+import CardIconEditor from '@/components/CardIconEditor.vue';
+import AiSettings from '@/components/AiSettings.vue';
+import { OptionsOutline } from '@vicons/ionicons5';
+import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'; // 添加 onUnmounted
 import { useI18n } from 'vue-i18n';
 import { ConfigService, WorkspaceService } from '@/api';
 import { GitHubService } from '@/api/github-service';
@@ -173,7 +197,10 @@ interface ExtendedTreeOption extends TreeOption {
 }
 
 // 国际化
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const aiOpen = ref(false);
+const aiBusy = ref(false);
+const aiTitle = computed(() => locale.value === 'en' ? 'AI translation' : 'AI 翻译');
 
 // 响应式数据
 const loading = ref(true);
@@ -213,6 +240,7 @@ const workspaceRootPath = ref('');
 
 // 选中的相对路径
 const selectedEncounterGroupsDir = ref('');
+const savedEncounterDir = ref('');
 const selectedFooterIcon = ref('');
 
 /**
@@ -226,6 +254,7 @@ const handleLanguageChange = () => {
  * 键盘快捷键处理
  */
 const handleKeydown = async (event: KeyboardEvent) => {
+  if (aiOpen.value) return;
   // Ctrl+S 保存
   if ((event.ctrlKey || event.metaKey) && event.code === 'KeyS') {
     event.preventDefault();
@@ -280,7 +309,7 @@ const loadSettings = async () => {
     });
 
     // 设置选中的相对路径值
-    selectedEncounterGroupsDir.value = config.encounter_groups_dir;
+    savedEncounterDir.value = selectedEncounterGroupsDir.value = config.encounter_groups_dir;
     selectedFooterIcon.value = config.footer_icon_dir;
   } catch (err: any) {
     console.warn('加载配置失败，使用默认配置:', err);
@@ -379,7 +408,7 @@ const loadDirectories = async () => {
     // 提取所有目录（包含相对路径）
     directories.value = extractDirectories(fileTree.fileTree, workspaceRootPath.value);
 
-    // 提取根目录下的PNG图片（包含相对路径）
+    // 提取工作区根目录中的图标
     rootImages.value = extractRootImages(fileTree.fileTree, workspaceRootPath.value);
   } catch (err: any) {
     console.warn('加载目录列表失败:', err);
@@ -441,7 +470,7 @@ const extractRootImages = (rootNode: TreeOption, rootPath: string): ExtendedTree
   if (rootNode.children) {
     for (const child of rootNode.children) {
       // 只查找根目录下的直接子文件，且类型为image
-      if (child.type === 'image' && child.path && child.label.toLowerCase().endsWith('.png')) {
+      if (child.type === 'image' && child.path && /\.(png|svg)$/i.test(child.label)) {
         const relativePath = getRelativePath(child.path, rootPath);
         images.push({
           label: child.label,
@@ -480,6 +509,12 @@ const onDirectoryChange = () => {
 /**
  * 图片选择变化处理
  */
+const useFooterIcon = (path: string) => {
+  selectedFooterIcon.value = path;
+  onImageChange();
+  void refreshDirectories();
+};
+
 const onImageChange = () => {
   config.footer_icon_dir = selectedFooterIcon.value;
 };
@@ -506,7 +541,7 @@ const saveSettings = async () => {
     await ConfigService.saveConfig(configToSave);
 
     // 更新本地配置
-    config.encounter_groups_dir = selectedEncounterGroupsDir.value;
+    savedEncounterDir.value = config.encounter_groups_dir = selectedEncounterGroupsDir.value;
     config.footer_icon_dir = selectedFooterIcon.value;
 
     successMessage.value = t('settings.messages.saveSuccess');
@@ -651,6 +686,17 @@ watch(() => githubConfig.github_token, () => {
   gap: 0.5rem;
 }
 
+.settings-section.ai-entry {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.ai-entry > div { flex: 1 1 280px; }
+.ai-entry h3 { margin: 0 0 6px; }
+.ai-entry p { margin: 0; color: var(--fg-2); font-size: var(--fs-sm); }
+
 .setting-item {
   display: flex;
   flex-direction: column;
@@ -723,8 +769,8 @@ watch(() => githubConfig.github_token, () => {
 
 .verify-btn {
   padding: 0.5rem 1rem;
-  background: var(--blue);
-  color: white;
+  background: var(--action);
+  color: var(--on-action);
   border: none;
   border-radius: 6px;
   cursor: pointer;
@@ -734,7 +780,7 @@ watch(() => githubConfig.github_token, () => {
 }
 
 .verify-btn:hover:not(:disabled) {
-  background: var(--blue);
+  background: var(--action-hover);
 }
 
 .verify-btn:disabled {
@@ -783,13 +829,15 @@ watch(() => githubConfig.github_token, () => {
 }
 
 .directory-selector select {
+  min-width: 0;
   flex: 1;
 }
 
 .refresh-btn {
   padding: 0.5rem 1rem;
-  background: var(--fg-2);
-  color: white;
+  background: var(--bg-3);
+  color: var(--fg-2);
+  box-shadow: inset 0 0 0 1px var(--line-2);
   border: none;
   border-radius: 6px;
   cursor: pointer;
@@ -829,22 +877,24 @@ watch(() => githubConfig.github_token, () => {
 }
 
 .btn-primary {
-  background: var(--green);
-  color: white;
+  background: var(--action);
+  color: var(--on-action);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: var(--green);
+  background: var(--action-hover);
 }
 
 .btn-primary:disabled {
-  background: var(--fg-3);
+  background: var(--bg-4);
+  color: var(--fg-3);
   cursor: not-allowed;
 }
 
 .btn-secondary {
-  background: var(--fg-2);
-  color: white;
+  background: var(--bg-3);
+  color: var(--fg-2);
+  box-shadow: inset 0 0 0 1px var(--line-2);
 }
 
 .btn-secondary:hover:not(:disabled) {
@@ -868,7 +918,7 @@ watch(() => githubConfig.github_token, () => {
   right: 20px;
   padding: 1rem 1.5rem;
   border-radius: 8px;
-  color: white;
+  color: var(--bg-2);
   font-weight: 500;
   z-index: 1000;
   max-width: 400px;
@@ -889,7 +939,7 @@ watch(() => githubConfig.github_token, () => {
 .close-error {
   background: none;
   border: none;
-  color: white;
+  color: var(--bg-2);
   font-size: 1.2rem;
   cursor: pointer;
   padding: 0;

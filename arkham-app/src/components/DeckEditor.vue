@@ -1303,7 +1303,7 @@ watch(() => props.deck, (newDeck, oldDeck) => {
     box-shadow: 0 3px 10px rgba(220, 53, 69, 0.4) !important;
     opacity: 0;
     transition: all 0.2s ease;
-    color: white !important;
+    color: var(--bg-2) !important;
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;
@@ -1314,11 +1314,11 @@ watch(() => props.deck, (newDeck, oldDeck) => {
     background: var(--red) !important;
     transform: scale(1.15) !important;
     box-shadow: 0 5px 15px rgba(220, 53, 69, 0.6) !important;
-    color: white !important;
+    color: var(--bg-2) !important;
 }
 
 .remove-card-btn .n-icon {
-    color: white !important;
+    color: var(--bg-2) !important;
     font-size: 14px !important;
 }
 

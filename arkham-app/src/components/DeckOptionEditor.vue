@@ -20,29 +20,11 @@
                 <div class="section-header">
                     <n-space align="center" size="small">
                         <span>{{ $t('deckOptionEditor.currentOptions') }} ({{ deckOptions.length }})</span>
-                        <n-button size="small" @click="buildqlCardsInput?.click()">
-                            {{ $t('deckOptionEditor.buildqlImportCards') }}
-                        </n-button>
-                        <n-text v-if="buildqlCards.length" depth="3" style="font-size: 11px;">
-                            {{ $t('deckOptionEditor.buildqlCardsLoaded', { n: buildqlCards.length }) }}
-                        </n-text>
+                        <DeckPool :rules="cleanedOptions" :traits="props.cardData.traits" :factions="factionOptions" :types="cardTypeOptions" />
                     </n-space>
-                    <input ref="buildqlCardsInput" type="file" accept=".json,application/json"
-                        style="display: none;" @change="onBuildqlCardsSelected" />
-
                     <n-button size="small" type="primary" @click="addDeckOption">
                         {{ $t('deckOptionEditor.addOption') }}
                     </n-button>
-                </div>
-                <!-- BuildQL 校验结果：直接对着导入的 cards 试算 -->
-                <div v-if="buildqlSummary.length" class="buildql-summary" style="width: 100%; margin-top: 8px;">
-                    <div v-for="row in buildqlSummary" :key="row.id" style="font-size: 11px; display: flex; gap: 8px; align-items: baseline;">
-                        <span style="min-width: 84px;">{{ row.id }}</span>
-                        <code style="opacity: .75;">{{ row.query }}</code>
-                        <span :style="{ color: row.error ? 'var(--red, #f85149)' : 'var(--green, #3fb950)' }">
-                            {{ row.error ? row.error : row.count + ' 张' }}
-                        </span>
-                    </div>
                 </div>
                 <div v-if="deckOptions.length === 0" class="empty-options">
                     <n-empty :description="$t('deckOptionEditor.noOptions')" size="small" />
@@ -251,7 +233,7 @@
                                                 >
                                                     {{ $t('deckOptionEditor.levelRange') }}
                                                     <n-text v-if="hasBasicConditionValue(option, 'level')" depth="1" style="font-size: 10px; margin-left: 4px; font-weight: 500;">
-                                                        ({{ option.level?.min || 0 }}-{{ option.level?.max || 5 }})
+                                                        ({{ option.level?.min || 0 }}-{{ option.level?.max ?? 5 }})
                                                     </n-text>
                                                 </n-tag>
 
@@ -497,7 +479,7 @@
                                                                     >
                                                                         {{ $t('deckOptionEditor.level') }}
                                                                         <n-text v-if="hasAdvancedOptionValue(item, 'level')" depth="1" style="font-size: 10px; margin-left: 4px; font-weight: 500;">
-                                                                            ({{ item.level?.min || 0 }}-{{ item.level?.max || 5 }})
+                                                                            ({{ item.level?.min || 0 }}-{{ item.level?.max ?? 5 }})
                                                                         </n-text>
                                                                     </n-tag>
                                                                 </n-space>
@@ -711,7 +693,7 @@
                                             >
                                                 {{ $t('deckOptionEditor.levelRange') }}
                                                 <n-text v-if="hasBasicConditionValue(option, 'level')" depth="1" style="font-size: 10px; margin-left: 4px; font-weight: 500;">
-                                                    ({{ option.level?.min || 0 }}-{{ option.level?.max || 5 }})
+                                                    ({{ option.level?.min || 0 }}-{{ option.level?.max ?? 5 }})
                                                 </n-text>
                                             </n-tag>
 
@@ -1023,8 +1005,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, h } from 'vue';
-import { countMatches, type BuildqlCard } from '@/utils/buildql-eval';
+import { ref, computed, watch, nextTick, h, onUnmounted } from 'vue';
+import DeckPool from './DeckPool.vue';
 import { useMessage } from 'naive-ui';
 import { useI18n } from 'vue-i18n';
 
@@ -1140,6 +1122,7 @@ const slotOptions = computed(() => [
     { label: t('deckOptionEditor.slotOptions.accessory'), value: 'accessory' },
     { label: t('deckOptionEditor.slotOptions.body'), value: 'body' },
     { label: t('deckOptionEditor.slotOptions.ally'), value: 'ally' },
+    { label: t('deckOptionEditor.slotOptions.head'), value: 'head' },
     { label: t('deckOptionEditor.slotOptions.tarot'), value: 'tarot' },
     { label: t('deckOptionEditor.slotOptions.sanity'), value: 'sanity' },
     { label: t('deckOptionEditor.slotOptions.health'), value: 'health' }
@@ -1282,45 +1265,6 @@ const formatUsesDisplay = (uses: string[]) => {
 
 // 检查基础条件是否有值
 // 正则写法校验：写错的条件导出后会被 build 忽略，提前提示
-// 「导入 cards 校验」：把每条 buildql_query 对着卡池跑一遍，提前发现匹配不到或写错的查询
-const buildqlCardsInput = ref<HTMLInputElement | null>(null);
-const buildqlCards = ref<BuildqlCard[]>([]);
-const buildqlResults = ref<Record<string, { count: number; error?: string }>>({});
-
-const buildqlSummary = computed(() => {
-  if (!buildqlCards.value.length) return [];
-  return (deckOptions.value || [])
-    .filter((o: any) => String(o?.buildql_query || '').trim())
-    .map((o: any) => {
-      const query = String(o.buildql_query).trim();
-      const res = buildqlResults.value[`${o.id || ''}|${query}`] || countMatches(query, buildqlCards.value as any);
-      return { id: o.id || '', query, count: res.count, error: res.error };
-    });
-});
-
-const onBuildqlCardsSelected = async (e: Event) => {
-  const input = e.target as HTMLInputElement;
-  const file = input.files?.[0];
-  if (!file) return;
-  try {
-    const parsed = JSON.parse(await file.text());
-    const list = parsed?.data?.cards || parsed?.data?.all_card || parsed?.cards || (Array.isArray(parsed) ? parsed : []);
-    buildqlCards.value = Array.isArray(list) ? list : [];
-    const next: Record<string, { count: number; error?: string }> = {};
-    for (const option of deckOptions.value || []) {
-      const q = String((option as any)?.buildql_query || '').trim();
-      if (!q) continue;
-      next[`${(option as any)?.id || ''}|${q}`] = countMatches(q, buildqlCards.value as any);
-    }
-    buildqlResults.value = next;
-  } catch (err) {
-    message.error((err as Error).message || '导入失败');
-  } finally {
-    input.value = '';
-  }
-};
-
-// BuildQL 生成器：字段/运算符/值拼成一条表达式，追加到现有语句
 const buildqlDraft = ref({ field: 'text', op: '=', value: '', regex: true });
 
 const buildqlFieldOptions = [
@@ -1706,188 +1650,104 @@ const removeOption = (index: number) => {
     }
 
     deckOptions.value.splice(index, 1);
-
-    // 自动保存
-    autoSaveOptions();
+    if (deckOptions.value.length) autoSaveOptions();
+    else emit('update-deck-options', []);
 };
 
-// 自动保存选项（当数据变化时）
+// 预览、试算与保存使用相同的条件，避免隐藏字段影响试算。
+const cleanedOptions = computed(() => {
+    return deckOptions.value.map(option => {
+        const cleaned: any = {};
+
+        // 基础字段
+        if (option.id) cleaned.id = option.id;
+        if (option.name && option.name !== option.id) cleaned.name = option.name;
+
+        // 根据选择机制处理数据
+        if (option.selectionType === 'faction') {
+            cleaned.name = t('deckOptionEditor.selectionTypeNames.faction');
+            if (option.faction_select && option.faction_select.length > 0) {
+                cleaned.faction_select = option.faction_select;
+            }
+            // 职阶选择支持所有基础条件（除了faction，因为用的是faction_select）
+            if (option.type && option.type.length > 0) cleaned.type = option.type;
+            if (option.trait && option.trait.length > 0) cleaned.trait = option.trait;
+            if (option.slot && option.slot.length > 0) cleaned.slot = option.slot;
+            if (option.uses && option.uses.length > 0) cleaned.uses = option.uses;
+            if (option.text && option.text.length > 0) cleaned.text = option.text;
+            if (option.level !== undefined && option.level !== null) {
+                cleaned.level = { ...option.level };
+            }
+            if (option.limit) cleaned.limit = option.limit;
+        } else if (option.selectionType === 'deckSize') {
+            cleaned.name = t('deckOptionEditor.selectionTypeNames.deckSize');
+            if (option.deck_size_select && option.deck_size_select.length > 0) {
+                cleaned.deck_size_select = option.deck_size_select;
+            }
+            if (option.faction && option.faction.length > 0) {
+                cleaned.faction = option.faction;
+            }
+        } else if (option.selectionType === 'advanced') {
+            if (option.option_select && option.option_select.length > 0) {
+                cleaned.option_select = option.option_select.map(item => {
+                    const cleanedItem: any = { id: item.id };
+                    if (item.name && item.name !== item.id) cleanedItem.name = item.name;
+                    if (item.type && item.type.length > 0) cleanedItem.type = item.type;
+                    if (item.faction && item.faction.length > 0) cleanedItem.faction = item.faction;
+                    if (item.trait && item.trait.length > 0) cleanedItem.trait = item.trait;
+                    if (item.slot && item.slot.length > 0) cleanedItem.slot = item.slot;
+                    if (item.uses && item.uses.length > 0) cleanedItem.uses = item.uses;
+                    if (item.level !== undefined && item.level !== null) {
+                        cleanedItem.level = { ...item.level };
+                    }
+                    return cleanedItem;
+                });
+            }
+        } else {
+            // 基础条件
+            if (option.type && option.type.length > 0) cleaned.type = option.type;
+            if (option.faction && option.faction.length > 0) cleaned.faction = option.faction;
+            if (option.trait && option.trait.length > 0) cleaned.trait = option.trait;
+            if (option.slot && option.slot.length > 0) cleaned.slot = option.slot;
+            if (option.uses && option.uses.length > 0) cleaned.uses = option.uses;
+            if (option.text && option.text.length > 0) cleaned.text = option.text;
+            if (option.level !== undefined && option.level !== null) {
+                cleaned.level = { ...option.level };
+            }
+            if (option.limit) cleaned.limit = option.limit;
+        }
+
+        // 其他条件
+        if (option.not) cleaned.not = option.not;
+        if (option.permanent === true || option.permanent === false) cleaned.permanent = option.permanent;
+        if (option.error) cleaned.error = option.error;
+        // build DeckOption 的其余字段
+        if (option.text_exact && option.text_exact.length) cleaned.text_exact = [...option.text_exact];
+        if (option.tag && option.tag.length) cleaned.tag = [...option.tag];
+        if (option.deck_size_select && option.deck_size_select.length) cleaned.deck_size_select = [...option.deck_size_select];
+        if (option.base_level && Number.isFinite(option.base_level.min) && Number.isFinite(option.base_level.max)) cleaned.base_level = { ...option.base_level };
+        if (option.exclusive_group) cleaned.exclusive_group = option.exclusive_group;
+        if (option.virtual) cleaned.virtual = true;
+        if (option.buildql_query) cleaned.buildql_query = option.buildql_query;
+        if (atLeastEnabled.value && option.atleast && option.atleast.min) {
+            cleaned.atleast = { ...option.atleast };
+        }
+
+        return cleaned;
+    }).filter(option => Object.keys(option).length > 1); // 过滤掉空的选项
+});
+
+// 读入时编辑器会补充临时 id 和默认值。只有用户实际改动规则才写回卡牌。
+let loadedOptions = '';
 const autoSaveOptions = () => {
-    // 避免在数据为空时触发保存
-    if (deckOptions.value.length === 0) {
-        return;
+    if (deckOptions.value.length && JSON.stringify(cleanedOptions.value) !== loadedOptions) {
+        emit('update-deck-options', cleanedOptions.value);
     }
-
-    // 清理空数据并转换为最终格式
-    const cleanedOptions = deckOptions.value.map(option => {
-        const cleaned: any = {};
-
-        // 基础字段
-        if (option.id) cleaned.id = option.id;
-        if (option.name && option.name !== option.id) cleaned.name = option.name;
-
-        // 根据选择机制处理数据
-        if (option.selectionType === 'faction') {
-            cleaned.name = t('deckOptionEditor.selectionTypeNames.faction');
-            if (option.faction_select && option.faction_select.length > 0) {
-                cleaned.faction_select = option.faction_select;
-            }
-            // 职阶选择支持所有基础条件（除了faction，因为用的是faction_select）
-            if (option.type && option.type.length > 0) cleaned.type = option.type;
-            if (option.trait && option.trait.length > 0) cleaned.trait = option.trait;
-            if (option.slot && option.slot.length > 0) cleaned.slot = option.slot;
-            if (option.uses && option.uses.length > 0) cleaned.uses = option.uses;
-            if (option.text && option.text.length > 0) cleaned.text = option.text;
-            if (option.level !== undefined && option.level !== null) {
-                cleaned.level = { ...option.level };
-            }
-            if (option.limit) cleaned.limit = option.limit;
-        } else if (option.selectionType === 'deckSize') {
-            cleaned.name = t('deckOptionEditor.selectionTypeNames.deckSize');
-            if (option.deck_size_select && option.deck_size_select.length > 0) {
-                cleaned.deck_size_select = option.deck_size_select;
-            }
-            if (option.faction && option.faction.length > 0) {
-                cleaned.faction = option.faction;
-            }
-        } else if (option.selectionType === 'advanced') {
-            if (option.option_select && option.option_select.length > 0) {
-                cleaned.option_select = option.option_select.map(item => {
-                    const cleanedItem: any = { id: item.id };
-                    if (item.name && item.name !== item.id) cleanedItem.name = item.name;
-                    if (item.type && item.type.length > 0) cleanedItem.type = item.type;
-                    if (item.faction && item.faction.length > 0) cleanedItem.faction = item.faction;
-                    if (item.trait && item.trait.length > 0) cleanedItem.trait = item.trait;
-                    if (item.slot && item.slot.length > 0) cleanedItem.slot = item.slot;
-                    if (item.uses && item.uses.length > 0) cleanedItem.uses = item.uses;
-                    if (item.level !== undefined && item.level !== null) {
-                        cleanedItem.level = { ...item.level };
-                    }
-                    return cleanedItem;
-                });
-            }
-        } else {
-            // 基础条件
-            if (option.type && option.type.length > 0) cleaned.type = option.type;
-            if (option.faction && option.faction.length > 0) cleaned.faction = option.faction;
-            if (option.trait && option.trait.length > 0) cleaned.trait = option.trait;
-            if (option.slot && option.slot.length > 0) cleaned.slot = option.slot;
-            if (option.uses && option.uses.length > 0) cleaned.uses = option.uses;
-            if (option.text && option.text.length > 0) cleaned.text = option.text;
-            if (option.level !== undefined && option.level !== null) {
-                cleaned.level = { ...option.level };
-            }
-            if (option.limit) cleaned.limit = option.limit;
-        }
-
-        // 其他条件
-        if (option.not) cleaned.not = option.not;
-        if (option.permanent === true || option.permanent === false) cleaned.permanent = option.permanent;
-        if (option.error) cleaned.error = option.error;
-        // build DeckOption 的其余字段
-        if (option.text_exact && option.text_exact.length) cleaned.text_exact = [...option.text_exact];
-        if (option.tag && option.tag.length) cleaned.tag = [...option.tag];
-        if (option.deck_size_select && option.deck_size_select.length) cleaned.deck_size_select = [...option.deck_size_select];
-        if (option.base_level && Number.isFinite(option.base_level.min) && Number.isFinite(option.base_level.max)) cleaned.base_level = { ...option.base_level };
-        if (option.exclusive_group) cleaned.exclusive_group = option.exclusive_group;
-        if (option.virtual) cleaned.virtual = true;
-        if (option.buildql_query) cleaned.buildql_query = option.buildql_query;
-        if (atLeastEnabled.value && option.atleast && option.atleast.min) {
-            cleaned.atleast = { ...option.atleast };
-        }
-
-        return cleaned;
-    }).filter(option => Object.keys(option).length > 1); // 过滤掉空的选项
-
-    emit('update-deck-options', cleanedOptions);
-    // 自动保存时不显示消息，避免干扰用户
 };
 
-// 生成最终的JSON预览
 const generateJsonPreview = () => {
-    // 使用与自动保存相同的清理逻辑
-    const cleanedOptions = deckOptions.value.map(option => {
-        const cleaned: any = {};
-
-        // 基础字段
-        if (option.id) cleaned.id = option.id;
-        if (option.name && option.name !== option.id) cleaned.name = option.name;
-
-        // 根据选择机制处理数据
-        if (option.selectionType === 'faction') {
-            cleaned.name = t('deckOptionEditor.selectionTypeNames.faction');
-            if (option.faction_select && option.faction_select.length > 0) {
-                cleaned.faction_select = option.faction_select;
-            }
-            // 职阶选择支持所有基础条件（除了faction，因为用的是faction_select）
-            if (option.type && option.type.length > 0) cleaned.type = option.type;
-            if (option.trait && option.trait.length > 0) cleaned.trait = option.trait;
-            if (option.slot && option.slot.length > 0) cleaned.slot = option.slot;
-            if (option.uses && option.uses.length > 0) cleaned.uses = option.uses;
-            if (option.text && option.text.length > 0) cleaned.text = option.text;
-            if (option.level !== undefined && option.level !== null) {
-                cleaned.level = { ...option.level };
-            }
-            if (option.limit) cleaned.limit = option.limit;
-        } else if (option.selectionType === 'deckSize') {
-            cleaned.name = t('deckOptionEditor.selectionTypeNames.deckSize');
-            if (option.deck_size_select && option.deck_size_select.length > 0) {
-                cleaned.deck_size_select = option.deck_size_select;
-            }
-            if (option.faction && option.faction.length > 0) {
-                cleaned.faction = option.faction;
-            }
-        } else if (option.selectionType === 'advanced') {
-            if (option.option_select && option.option_select.length > 0) {
-                cleaned.option_select = option.option_select.map(item => {
-                    const cleanedItem: any = { id: item.id };
-                    if (item.name && item.name !== item.id) cleanedItem.name = item.name;
-                    if (item.type && item.type.length > 0) cleanedItem.type = item.type;
-                    if (item.faction && item.faction.length > 0) cleanedItem.faction = item.faction;
-                    if (item.trait && item.trait.length > 0) cleanedItem.trait = item.trait;
-                    if (item.slot && item.slot.length > 0) cleanedItem.slot = item.slot;
-                    if (item.uses && item.uses.length > 0) cleanedItem.uses = item.uses;
-                    if (item.level !== undefined && item.level !== null) {
-                        cleanedItem.level = { ...item.level };
-                    }
-                    return cleanedItem;
-                });
-            }
-        } else {
-            // 基础条件
-            if (option.type && option.type.length > 0) cleaned.type = option.type;
-            if (option.faction && option.faction.length > 0) cleaned.faction = option.faction;
-            if (option.trait && option.trait.length > 0) cleaned.trait = option.trait;
-            if (option.slot && option.slot.length > 0) cleaned.slot = option.slot;
-            if (option.uses && option.uses.length > 0) cleaned.uses = option.uses;
-            if (option.text && option.text.length > 0) cleaned.text = option.text;
-            if (option.level !== undefined && option.level !== null) {
-                cleaned.level = { ...option.level };
-            }
-            if (option.limit) cleaned.limit = option.limit;
-        }
-
-        // 其他条件
-        if (option.not) cleaned.not = option.not;
-        if (option.permanent === true || option.permanent === false) cleaned.permanent = option.permanent;
-        if (option.error) cleaned.error = option.error;
-        // build DeckOption 的其余字段
-        if (option.text_exact && option.text_exact.length) cleaned.text_exact = [...option.text_exact];
-        if (option.tag && option.tag.length) cleaned.tag = [...option.tag];
-        if (option.deck_size_select && option.deck_size_select.length) cleaned.deck_size_select = [...option.deck_size_select];
-        if (option.base_level && Number.isFinite(option.base_level.min) && Number.isFinite(option.base_level.max)) cleaned.base_level = { ...option.base_level };
-        if (option.exclusive_group) cleaned.exclusive_group = option.exclusive_group;
-        if (option.virtual) cleaned.virtual = true;
-        if (option.buildql_query) cleaned.buildql_query = option.buildql_query;
-        if (atLeastEnabled.value && option.atleast && option.atleast.min) {
-            cleaned.atleast = { ...option.atleast };
-        }
-
-        return cleaned;
-    }).filter(option => Object.keys(option).length > 1); // 过滤掉空的选项
-
     try {
-        finalJsonPreview.value = JSON.stringify(cleanedOptions, null, 2);
+        finalJsonPreview.value = JSON.stringify(cleanedOptions.value, null, 2);
     } catch (error) {
         finalJsonPreview.value = '// JSON generation failed';
         console.error('JSON预览生成失败:', error);
@@ -1981,8 +1841,8 @@ const loadFromCardData = () => {
                     // 保持原来的自定义名称
                     loadedOption.name = option.name;
                 }
-                loadedOption.option_select = option.option_select.map((item: any) => ({
-                    id: item.id || `item_${index + 1}`,
+                loadedOption.option_select = option.option_select.map((item: any, itemIndex: number) => ({
+                    id: item.id || `item_${itemIndex + 1}`,
                     name: item.name || item.id || t('deckOptionEditor.newOptionItem', { index: index + 1 }),
                     type: item.type || [],
                     faction: item.faction || [],
@@ -2019,6 +1879,7 @@ const loadFromCardData = () => {
     });
 
     editingIndex.value = -1;
+    loadedOptions = JSON.stringify(cleanedOptions.value);
     // 生成初始JSON预览
     generateJsonPreview();
 };
@@ -2130,6 +1991,9 @@ watch(atLeastEnabled, (enabled) => {
 
 // 监听选项数据变化，自动更新JSON预览和保存 - 添加防抖和编辑状态检测
 let updateTimer: number | null = null;
+onUnmounted(() => {
+    if (updateTimer !== null) clearTimeout(updateTimer);
+});
 watch(deckOptions, () => {
     // 清除之前的定时器
     if (updateTimer !== null) {
@@ -2172,7 +2036,7 @@ if (shouldShowEditor.value) {
 .deck-option-item { padding: 12px 0; border-top: 1px solid var(--line); }
 .option-preview { padding-top: 8px; }
 .option-editor { margin-top: 16px; }
-.buildql-summary code { min-width: 0; white-space: pre-wrap; }
+
 summary { color: var(--blue); cursor: pointer; font-size: var(--fs-sm); }
 summary:hover { text-decoration: underline; }
 .notice-content {
