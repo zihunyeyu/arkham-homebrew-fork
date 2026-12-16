@@ -163,7 +163,7 @@ class FontCache:
 
     def font_for_char(self, char, font, name):
         # 未翻译的原文也会进入西文卡面。仅在当前字体缺字时回退，保留自定义字体和图标。
-        if (self.font_manager.lang in ('zh', 'zh-CHT') or name == 'arkham-icons'
+        if (self.font_manager.lang in ('zh', 'zh-CHT', 'ja') or name == 'arkham-icons'
                 or not _CJK.match(char)):
             return font, name
         # Pillow 没有公开 cmap。用保留码位取得此字号的 .notdef 字形作比较。
@@ -358,7 +358,7 @@ class RichTextRenderer:
             italic=self.font_manager.get_lang_font('风味文本字体').name,
             trait=self.font_manager.get_lang_font('特性字体').name
         )
-        if lang in ['zh', 'zh-CHT']:
+        if lang in ['zh', 'zh-CHT', 'ja']:
             self.line_spacing_multiplier = 1.2
         else:
             self.line_spacing_multiplier = 1.1
@@ -682,7 +682,7 @@ class RichTextRenderer:
         parsed_items = self.rich_text_parser.parse(text, self.font_manager.lang)
 
         # 西文解析器默认按空格分词。只拆分含中文的块，保证原文能逐字回退并换行。
-        if self.font_manager.lang not in ('zh', 'zh-CHT') and _CJK.search(text):
+        if self.font_manager.lang not in ('zh', 'zh-CHT', 'ja') and _CJK.search(text):
             mixed_items = []
             for item in parsed_items:
                 if item.type == TextType.ENGLISH_BLOCK and _CJK.search(item.content):
@@ -692,7 +692,7 @@ class RichTextRenderer:
             parsed_items = mixed_items
 
         # 使用构造函数中传入的行距倍率来计算行高
-        if self.font_manager.lang in ['zh', 'zh-CHT']:
+        if self.font_manager.lang in ['zh', 'zh-CHT', 'ja']:
             if size_to_test < 27 and self.line_spacing_multiplier > 1.05:
                 line_height = int(size_to_test * 1.05)
             elif size_to_test < 29 and self.line_spacing_multiplier > 1.1:
@@ -800,8 +800,10 @@ class RichTextRenderer:
                     offset_y = -2
                 elif font_name == 'SourceHanSansSC-Regular':
                     offset_y = -9
-                elif font_name == 'arkham-icons' and self.font_manager.lang not in ['zh', 'zh-CHT']:
+                elif font_name == 'arkham-icons' and self.font_manager.lang not in ['zh', 'zh-CHT', 'ja']:
                     offset_y = -int(size_to_test * 0.112)
+                elif font_name.startswith(('NotoSansCJKjp-', 'NotoSerifCJKjp-')):
+                    offset_y -= round(font.size * 0.26)
                 elif font_name == '江城斜宋体':
                     offset_y = -9
                 if item.type == TextType.OTHER:
@@ -833,7 +835,7 @@ class RichTextRenderer:
                     text_box = self._get_text_box(item.content, font)
                     text_object = TextObject(item.content, font, font_name, font.size, text_box[1], text_box[0],
                                              base_options.font_color, offset_x=0, offset_y=offset_y)
-                    if self.font_manager.lang in ['zh', 'zh-CHT']:
+                    if self.font_manager.lang in ['zh', 'zh-CHT', 'ja']:
                         virtual_text_box.push(text_object)
                     else:
                         if item.content == ' ':
@@ -986,7 +988,7 @@ class RichTextRenderer:
 
                     # 计算图标的垂直偏移（与普通 arkham-icons 一致）
                     icon_offset_y = 0
-                    if icon_font_name == 'arkham-icons' and self.font_manager.lang not in ['zh', 'zh-CHT']:
+                    if icon_font_name == 'arkham-icons' and self.font_manager.lang not in ['zh', 'zh-CHT', 'ja']:
                         icon_offset_y = -int(size_to_test * 0.112)
 
                     # 推入图标
@@ -1597,7 +1599,7 @@ class RichTextRenderer:
             else:
                 # 水平模式的下划线
                 underline_y = start_y + max_height + 2
-                if self.font_manager.lang in ['zh', 'zh-CHT']:
+                if self.font_manager.lang in ['zh', 'zh-CHT', 'ja']:
                     y_offset = 12
                 else:
                     y_offset = 0

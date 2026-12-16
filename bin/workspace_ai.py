@@ -20,7 +20,7 @@ PROMPTS = {
 }
 DEFAULT = {'provider': 'off', 'baseUrl': '', 'model': '', 'instructions': ''}
 LANGS = {'zh':'简体中文', 'zh-CHT':'繁體中文', 'en':'English', 'fr':'Français',
-         'de':'Deutsch', 'es':'Español', 'it':'Italiano', 'pl':'Polski'}
+         'de':'Deutsch', 'es':'Español', 'it':'Italiano', 'pl':'Polski', 'ru':'Русский', 'ja':'日本語'}
 LOCK = RLock()
 # Protect inline symbols, tags and numerical rules even on a small local model.
 TOKEN = re.compile(r'<[^<>\n]+>|\[(?:elder_sign|elder_thing|action|reaction|free|willpower|intellect|combat|agility|wild|auto_fail|skull|tablet|cultist|per_investigator|bless|curse|guardian|seeker|rogue|mystic|survivor)\]|~\d+~|[+−-]?\d+(?:\.\d+)?%?|\[\[|\]\]|[【】\[\]]')
@@ -212,6 +212,8 @@ class WorkspaceAI:
 
 def complete(cfg, src, dst, items):
     prompt = [PROMPTS['translation'], f'{LANGS.get(src,src)} → {LANGS.get(dst,dst)}']
+    if dst == 'ja':
+        prompt.append('日本語版の用語を使用。investigator=探索者、skill test=能力判定、clue=手がかり、revelation=公開時、prey=捕食者。')
     for role in ('rules','flavor'):
         if any(r==role for _,r,_ in items):
             prompt.append(PROMPTS[role])

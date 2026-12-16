@@ -5,7 +5,7 @@
         <n-select size="small" v-model:value="language" :options="langs" :disabled="busy" @update:value="invalidate" />
       </label>
       <label>{{ tr('制卡语言', 'Output') }}
-        <n-select size="small" v-model:value="target" :options="langs.slice(0,2)" :disabled="busy" @update:value="invalidate" />
+        <n-select size="small" v-model:value="target" :options="outputLanguages" :disabled="busy" @update:value="invalidate" />
       </label>
       <label class="samples" v-if="samples.length">
         {{ tr('示例卡牌', 'Sample card') }}
@@ -110,8 +110,9 @@ const props = defineProps<{ ai: boolean; busy: boolean; core: {code: string; nam
 const emit = defineEmits<{ working: [value: boolean]; ready: [card?: Draft, filename?: string] }>();
 const { locale } = useI18n();
 const tr = (zh: string, en: string) => locale.value === 'en' ? en : zh;
-const langs = ['简体中文','English','繁體中文','Deutsch','Français','Italiano','Polski','Español']
-  .map((label, i) => ({ label, value: ['zh','en','zh-CHT','de','fr','it','pl','es'][i] }));
+const langs = ['简体中文','English','繁體中文','Deutsch','Français','Italiano','Polski','Español','日本語','Русский']
+  .map((label, i) => ({ label, value: ['zh','en','zh-CHT','de','fr','it','pl','es','ja','ru'][i] }));
+const outputLanguages = langs.filter(({ value }) => ['zh', 'en', 'zh-CHT', 'pl', 'ja', 'ru'].includes(value));
 const language = ref('en'), target = ref('zh'), restore = ref(props.ai), onlyOCR = ref(false);
 const picker = ref<HTMLInputElement>(), file = shallowRef<File>(), source = ref('');
 const sample = ref<string | null>(null);

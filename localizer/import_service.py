@@ -9,7 +9,7 @@ from .service import _encode, _url, available
 def import_face(root, records, raw, options):
     image = read_image(raw)
     lang, target = options.get('language', 'en'), options.get('target', 'zh')
-    if lang not in LANGUAGES or target not in ('zh', 'en'):
+    if lang not in LANGUAGES or target not in ('zh', 'en', 'zh-CHT', 'pl', 'ja', 'ru'):
         raise ValueError('不支持的语言')
     code = options.get('code', '')
     if code and code != 'ocr' and code not in records:
@@ -26,7 +26,7 @@ def import_face(root, records, raw, options):
         raise ValueError('不支持的卡型')
     ocr = {'language': lang}
     if not record or text_source(record, ocr, target) != 'catalog':
-        ocr = recognize(root, image, kind, lang)
+        ocr = recognize(root, image, kind, lang, options.get('season') or default.get('season'))
         if not code:
             code = by_title(ocr['name'], records)
             record = records.get(code)
@@ -35,7 +35,7 @@ def import_face(root, records, raw, options):
                 default = layout(record)
                 kind = options.get('kind') or default['kind']
                 if text_source(record, ocr, target) != 'catalog':
-                    ocr = recognize(root, image, kind, lang)
+                    ocr = recognize(root, image, kind, lang, options.get('season') or default.get('season'))
     faction = options.get('faction') or default.get('faction', 'neutral')
     season = options.get('season') or default.get('season', '2.0')
     if faction not in FACTIONS or season not in ('1.0', '2.0'):

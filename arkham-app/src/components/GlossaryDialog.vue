@@ -104,7 +104,7 @@ const options = computed(() => [
 const columns = computed(() => {
   const names = new Map(props.languages.map(lang => [lang.code, lang.name]));
   const codes = new Set(entries.value.flatMap(entry => Object.keys(entry.texts)));
-  const order = new Set(['zh', 'en', 'zh-CHT', 'pl', ...codes]);
+  const order = new Set(['zh', 'en', 'zh-CHT', 'pl', 'ru', 'ja', ...codes]);
   return [...order].filter(code => codes.has(code)).map(code => ({ code, name: names.get(code) || code }));
 });
 

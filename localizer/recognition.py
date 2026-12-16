@@ -14,7 +14,7 @@ from PIL import Image, ImageOps
 KINDS = ('investigator', 'asset', 'event', 'skill', 'enemy', 'treachery')
 FACTIONS = ('guardian', 'seeker', 'rogue', 'mystic', 'survivor', 'neutral', 'mythos', 'weakness', 'multiclass')
 LANGUAGES = {'en': 'eng', 'zh': 'chi_sim', 'zh-CHT': 'chi_tra', 'de': 'deu',
-             'fr': 'fra', 'it': 'ita', 'pl': 'pol', 'es': 'spa'}
+             'fr': 'fra', 'it': 'ita', 'pl': 'pol', 'es': 'spa', 'ja': 'jpn', 'ru': 'rus'}
 MAX_FILE = 16 * 1024 * 1024
 
 
@@ -131,7 +131,7 @@ REGIONS = {
 }
 
 
-def recognize(root, image, kind, lang):
+def recognize(root, image, kind, lang, season=None):
     if lang not in LANGUAGES or kind not in KINDS:
         raise ValueError('不支持的识别语言或卡型')
     try:
@@ -151,12 +151,23 @@ def recognize(root, image, kind, lang):
             api.SetImage(part)
             return api.GetUTF8Text().strip()
         title, rules = REGIONS[kind]
+        trait_line = ''
+        if kind == 'skill' and lang in ('ja', 'ru'):
+            # Read the centered trait line separately so the frame and artwork do
+            # not become traits. Keep the wide second-edition rules area.
+            title = (.18, .026, .86, .074)
+            trait_line = read((.10, .66, .90, .701), tesserocr.PSM.SINGLE_LINE)
+            rules = (.035 if season == '2.0' else .10, .701, .915, .934)
         name = read(title, tesserocr.PSM.SINGLE_LINE).strip('☆★*◆· _«»<>:|')
         if not normalized(name):
             name = read(title, tesserocr.PSM.SPARSE_TEXT).strip('☆★*◆· _«»<>:|')
         lines = [s.strip() for s in read(rules, tesserocr.PSM.SINGLE_BLOCK).splitlines() if s.strip()]
     traits = []
-    if lines and len(lines[0]) < 55 and re.fullmatch(r'[\w .。·’\-]+[.。]', lines[0]):
+    if trait_line:
+        lines.insert(0, trait_line.strip(' |'))
+    if lang == 'ja' and trait_line and re.fullmatch(r'[\w・ ]{1,18}(?:、[\w・ ]{1,18})*', lines[0]):
+        traits = [s.strip() for s in lines.pop(0).split('、')]
+    elif lang != 'ja' and lines and len(lines[0]) < 55 and re.fullmatch(r'[\w .。·’\-]+[.。]', lines[0]):
         parts = [s.strip() for s in re.split('[.。]', lines[0]) if s.strip()]
         if parts and all(len(x.split()) <= 2 for x in parts):
             traits = parts

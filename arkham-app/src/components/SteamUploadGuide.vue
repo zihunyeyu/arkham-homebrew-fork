@@ -1,33 +1,41 @@
 <template>
   <div class="steam-guide">
-    <h4>{{ $t('contentPackage.upload.dialog.steamGuideTitle') }}</h4>
+    <header>
+      <h4>{{ guide('steamGuideTitle') }}</h4>
+      <select v-model="language" :aria-label="guide('steamGuideTitle')">
+        <option value="zh">简体中文</option>
+        <option value="en">English</option>
+        <option value="ja">日本語</option>
+        <option value="ru">Русский</option>
+      </select>
+    </header>
     <n-alert type="warning" style="margin-bottom: 1rem;">
       <template #icon>
         <n-icon :component="InformationCircleOutline" />
       </template>
-      {{ $t('contentPackage.upload.dialog.steamGuideWarning') }}
+      {{ guide('steamGuideWarning') }}
     </n-alert>
 
     <ol class="steam-guide-list">
-      <li v-for="step in 7" :key="step">{{ $t('contentPackage.upload.dialog.steamGuideStep' + step) }}</li>
+      <li v-for="step in 7" :key="step">{{ guide('steamGuideStep' + step) }}</li>
     </ol>
 
     <details>
-      <summary>{{ $t('contentPackage.upload.dialog.help') }}</summary>
-      <p>{{ $t('contentPackage.upload.dialog.missing') }}</p>
-      <p>{{ $t('contentPackage.upload.dialog.offline') }}</p>
-      <p>{{ $t('contentPackage.upload.dialog.sharing') }}</p>
+      <summary>{{ guide('help') }}</summary>
+      <p>{{ guide('missing') }}</p>
+      <p>{{ guide('offline') }}</p>
+      <p>{{ guide('sharing') }}</p>
     </details>
     <details>
-      <summary>{{ $t('contentPackage.upload.dialog.screens') }}</summary>
+      <summary>{{ guide('screens') }}</summary>
       <div class="steam-guide-images">
         <figure class="steam-guide-image-card">
-          <img loading="lazy" :src="steamCloudGuide01" :alt="$t('contentPackage.upload.dialog.steamGuideImage1Alt')" />
-          <figcaption>{{ $t('contentPackage.upload.dialog.steamGuideImage1Alt') }}</figcaption>
+          <img loading="lazy" :src="steamCloudGuide01" :alt="guide('steamGuideImage1Alt')" />
+          <figcaption>{{ guide('steamGuideImage1Alt') }}</figcaption>
         </figure>
         <figure class="steam-guide-image-card">
-          <img loading="lazy" :src="steamCloudGuide02" :alt="$t('contentPackage.upload.dialog.steamGuideImage2Alt')" />
-          <figcaption>{{ $t('contentPackage.upload.dialog.steamGuideImage2Alt') }}</figcaption>
+          <img loading="lazy" :src="steamCloudGuide02" :alt="guide('steamGuideImage2Alt')" />
+          <figcaption>{{ guide('steamGuideImage2Alt') }}</figcaption>
         </figure>
       </div>
     </details>
@@ -38,12 +46,23 @@
 import { InformationCircleOutline } from '@vicons/ionicons5';
 import steamCloudGuide01 from '@/assets/steam-cloud/01.png';
 import steamCloudGuide02 from '@/assets/steam-cloud/02.png';
+import { ref } from 'vue';
+import { useI18n } from 'vue-i18n';
+import { steamGuides } from '@/locales/steamGuides';
+
+const { t, locale } = useI18n();
+const language = ref(locale.value);
+function guide(key: string) {
+  return steamGuides[language.value]?.[key] ?? t('contentPackage.upload.dialog.' + key, {}, { locale: language.value });
+}
 </script>
 
 <style scoped>
 
 .steam-guide { line-height: 1.65; margin-block: 12px; }
-.steam-guide h4 { margin: 0 0 8px; }
+.steam-guide header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.steam-guide h4 { margin: 0; }
+.steam-guide select { color: var(--fg); background: var(--bg-3); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
 .steam-guide li { margin: 6px 0; }
 summary { color: var(--blue); cursor: pointer; font-weight: 500; padding: 6px 0; }
 details p { margin: 4px 0 10px; }

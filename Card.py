@@ -431,7 +431,7 @@ class Card:
         if (self.font_manager.lang == 'zh' and font_name == '标题字体' and not vertical
                 and self.card_type == '敌人卡' and '·' in text and max_length == 438):
             name_spacing = (.94, .41)
-        if self.font_manager.lang not in ['zh', 'zh-CHT'] and font_name == '副标题字体':
+        if self.font_manager.lang not in ['zh', 'zh-CHT', 'ja'] and font_name == '副标题字体':
             font_size = font_size - 3
             position = (position[0], position[1] - 1)
         if font_color == (0, 0, 0):
@@ -1868,7 +1868,7 @@ class Card:
             ]
         if victory_value is None:
             return
-        if self.font_manager.lang not in ['zh', 'zh-CHT']:
+        if self.font_manager.lang not in ['zh', 'zh-CHT', 'ja']:
             position = (position[0] - 10, position[1])
         if self.font_manager.lang in ['pl'] and self.card_type in ['地点卡']:
             font_size = font_size - 6

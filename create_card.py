@@ -335,12 +335,12 @@ class CardCreator:
         """整合特性文本"""
         if traits is None:
             return ''
-        delimiter = '，'
-        if self.font_manager.lang not in ['zh', 'zh-CHT']:
+        delimiter = '、' if self.font_manager.lang == 'ja' else '，'
+        if self.font_manager.lang not in ['zh', 'zh-CHT', 'ja']:
             delimiter = '. '
 
         result = delimiter.join([self.font_manager.get_font_text(trait) for trait in traits])
-        if self.font_manager.lang not in ['zh', 'zh-CHT'] and result != '':
+        if self.font_manager.lang not in ['zh', 'zh-CHT', 'ja'] and result != '':
             result += '.'
         return result
 
@@ -924,7 +924,7 @@ class CardCreator:
         if 'cost' in data and isinstance(data['cost'], int):
             card.set_card_cost(data['cost'], level=data.get('level', -1))
         vertices = [(19, 658), (718, 658), (718, 908), (290, 908), (73, 950), (19, 950)]
-        if data.get('flavor') or self.font_manager.lang not in ['zh', 'zh-CHT']:
+        if data.get('flavor') or self.font_manager.lang not in ['zh', 'zh-CHT', 'ja']:
             vertices = [(19, 658), (718, 658), (718, 920), (19, 920)]
 
         if card.core_print:
@@ -1456,7 +1456,7 @@ class CardCreator:
         card.draw_centered_text((375, 642), traits, "特性字体", 32, (0, 0, 0),
                                 max_length=700, debug_line=False)
         vertices = [(19, 658), (718, 658), (718, 908), (290, 908), (73, 950), (19, 950)]
-        if data.get('flavor') or self.font_manager.lang not in ['zh', 'zh-CHT']:
+        if data.get('flavor') or self.font_manager.lang not in ['zh', 'zh-CHT', 'ja']:
             vertices = [(19, 658), (718, 658), (718, 920), (19, 920)]
         if card.core_print:
             vertices = core_print.support_text_box(data)
@@ -1647,7 +1647,7 @@ class CardCreator:
         small_words = self.font_manager.get_font_text('场景') if data['type'] == '场景卡' \
             else self.font_manager.get_font_text('密谋')
         small_words = small_words.upper()
-        if self.font_manager.lang not in ['zh', 'zh-CHT'] and data['type'] != '场景卡':
+        if self.font_manager.lang not in ['zh', 'zh-CHT', 'ja'] and data['type'] != '场景卡':
             font_size = 21
             if self.font_manager.lang == 'pl':
                 font_size -= 4
@@ -1661,7 +1661,7 @@ class CardCreator:
                                     max_length=None, debug_line=False)
 
         # 写标题
-        if self.font_manager.lang in ['zh', 'zh-CHT']:
+        if self.font_manager.lang in ['zh', 'zh-CHT', 'ja']:
             card.draw_centered_text((98, 422), data['name'], "标题字体", 48, (0, 0, 0), vertical=True,
                                     max_length=None, debug_line=False)
             pass
@@ -1813,7 +1813,7 @@ class CardCreator:
             # 写副标题
             if 'subtitle' in data and data['subtitle'] != '':
                 card.draw_centered_text((369, 265), data['subtitle'], "副标题字体",
-                                        26 if self.font_manager.lang in ['zh', 'zh-CHT'] else 30
+                                        26 if self.font_manager.lang in ['zh', 'zh-CHT', 'ja'] else 30
                                         , (0, 0, 0), max_length=600, debug_line=False)
 
             # 画正文

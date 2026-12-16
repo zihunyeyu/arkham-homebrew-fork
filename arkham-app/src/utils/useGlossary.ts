@@ -1,5 +1,6 @@
 import { computed, ref, shallowRef, watch } from 'vue';
 import { httpClient } from '@/api/http-client';
+import japanese from '@/config/glossary-ja.json';
 import builtIn from '@/config/glossary.json';
 import type { GlossaryEntry } from './glossary';
 
@@ -17,6 +18,10 @@ watch(predictionEnabled, enabled => {
 const overrides = shallowRef<GlossaryEntry[]>([]);
 export const entries = computed<GlossaryEntry[]>(() => {
   const merged = new Map((builtIn as GlossaryEntry[]).map(entry => [entry.id, entry]));
+  for (const [id, ja] of Object.entries(japanese)) {
+    const entry = merged.get(id);
+    if (entry) merged.set(id, { ...entry, texts: { ja, ...entry.texts } });
+  }
   for (const entry of overrides.value) {
     const texts = { ...merged.get(entry.id)?.texts, ...entry.texts };
     merged.set(entry.id, { ...entry, texts });

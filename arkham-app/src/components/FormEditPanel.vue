@@ -564,12 +564,14 @@ const currentSideType = computed({
 });
 
 
-// 新增：语言选项（默认值为当前内置四种语言，实际加载时会被语言配置覆盖）
+// 新增：语言选项（默认值为当前内置语言，实际加载时会被语言配置覆盖）
 const languageOptions = ref<Array<{ label: string; value: string; texts?: Record<string, string> }>>([
     { label: '简体中文', value: 'zh' },
     { label: '繁體中文', value: 'zh-CHT' },
     { label: 'English', value: 'en' },
     { label: 'Polski', value: 'pl' },
+    { label: 'Русский', value: 'ru' },
+    { label: '日本語', value: 'ja' },
 ]);
 
 // 获取当前语言对应的默认背面配置函数

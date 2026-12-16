@@ -583,7 +583,7 @@ const defaultIblockIcon = computed(() => 'bul');
 const keywordList = computed(() => {
   if (isEnglishCard.value) {
     return [
-      { value: 'Fast.', label: t('bodyRichTextEditor.keywordLabels.fast') },
+      { value: ({ ja: '迅速。', ru: 'Быстро.', pl: 'Szybka.' } as Record<string, string>)[props.cardLanguage || 'en'] || 'Fast.', label: t('bodyRichTextEditor.keywordLabels.fast') },
       { value: '<pre>', label: t('bodyRichTextEditor.keywordLabels.pre') },
       { value: '<spa>', label: t('bodyRichTextEditor.keywordLabels.spa') },
       { value: '<for>', label: t('bodyRichTextEditor.keywordLabels.forced') },
