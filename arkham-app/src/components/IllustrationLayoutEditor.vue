@@ -105,6 +105,7 @@
 </template>
 
 <script setup lang="ts">
+import { uiText } from '@/locales';
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ContractOutline, ExpandOutline, ArrowUndoOutline, ArrowRedoOutline, SwapHorizontalOutline, SwapVerticalOutline } from '@vicons/ionicons5'
@@ -124,8 +125,8 @@ const props = defineProps<{
   imageSrc:string; layout?:Partial<Layout>; cardType:string; specialType?:number; miniStyle?:string; isBack?:boolean; imageMode?:number; filter?:string
 }>()
 const emit = defineEmits<{'update:layout':[value:Layout]}>()
-const {t,locale} = useI18n()
-const tr = (zh:string,en:string) => locale.value === 'en' ? en : zh
+const { t } = useI18n()
+const tr = uiText;
 const emptyCrop = () => ({top:0,left:0,right:0,bottom:0})
 function normalize(raw?:Partial<Layout>): Layout {
   return {

@@ -75,9 +75,9 @@
 </template>
 
 <script setup lang="ts">
+import { uiText } from '@/locales';
 import { computed, ref, shallowRef, watch } from 'vue';
 import { useMessage } from 'naive-ui';
-import { useI18n } from 'vue-i18n';
 import { CloudUploadOutline, DownloadOutline, SearchOutline } from '@vicons/ionicons5';
 import { searchText, type GlossaryEntry } from '@/utils/glossary';
 import {
@@ -87,8 +87,7 @@ import {
 const props = defineProps<{ languages: { name: string; code: string }[] }>();
 const emit = defineEmits<{ close: [] }>();
 const message = useMessage();
-const { locale } = useI18n();
-const tr = (zh: string, en: string) => locale.value === 'en' ? en : zh;
+const tr = uiText;
 void loadGlossary();
 
 const query = ref('');

@@ -85,8 +85,9 @@
 </template>
 
 <script setup lang="ts">
+import { uiText } from '@/locales';
 import {computed, ref, watch} from 'vue'
-import {useI18n} from 'vue-i18n'
+
 import {ContentPackageService, type CardNumberingPlanItem} from '@/api/content-package-service'
 import type {CardLayout, PackageSort, SortKey} from '@/types/content-package'
 
@@ -97,8 +98,8 @@ const props = defineProps<{
   previous?: PackageSort
 }>()
 const emit = defineEmits<{close: []; apply: [options: PackageSort, plan: CardNumberingPlanItem[]]}>()
-const {locale} = useI18n()
-const tr = (zh:string,en:string) => locale.value === 'en' ? en : zh
+
+const tr = uiText;
 const presets = computed<{label: string; keys: SortKey[]}[]>(() => [
   {label: tr('职阶优先','Class first'), keys:['class','type','level']},
   {label: tr('卡类优先','Type first'), keys:['type','class','level']},

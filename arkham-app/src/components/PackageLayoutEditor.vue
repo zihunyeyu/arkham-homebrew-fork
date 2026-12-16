@@ -102,8 +102,8 @@
 </template>
 
 <script setup lang="ts">
+import { uiText } from '@/locales';
 import { computed, onMounted, ref } from 'vue'
-import { useI18n } from 'vue-i18n'
 import { useMessage } from 'naive-ui'
 import { v4 as uuid } from 'uuid'
 import { WorkspaceService } from '@/api'
@@ -118,8 +118,7 @@ type Source = CardLayout & { filename: string; name?: string; type?: string; mis
 type Row = Source & { layout: CardLayout; checked: boolean; open: boolean; mini: boolean }
 const props = defineProps<{ pack: ContentPackageFile }>()
 const emit = defineEmits<{ saved: [pack: ContentPackageFile] }>()
-const { locale } = useI18n()
-const tr = (zh:string, en:string) => locale.value === 'en' ? en : zh
+const tr = uiText;
 const inherit = computed(() => tr('沿用单卡或工作区设置', 'Use card or workspace default'))
 const message = useMessage()
 const loading = ref(false), saving = ref(false), ready = ref(false), error = ref('')

@@ -4,7 +4,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/release-v3.2-orange" alt="release v3.2" />
-  <a href="https://github.com/xziying44/arkham-homebrew/blob/main/LICENSE">
+  <a href="https://github.com/xziying44/arkham-homebrew/blob/master/LICENSE">
     <img src="https://img.shields.io/badge/license-MIT-green" alt="license: MIT" />
   </a>
   <img src="https://img.shields.io/badge/python-3.11%2B-blue?logo=python" alt="python 3.11+" />
@@ -31,8 +31,8 @@ A visual card creation tool designed specifically for *Arkham Horror: The Card G
 - **What-You-See-Is-What-You-Get**: Real-time preview of card effects with intuitive design adjustments
 - **Smart Form System**: Automatically displays relevant fields based on card type, streamlining the editing workflow
 
-### 🌐 Bilingual Support
-- **Interface Languages**: Seamlessly switch between Chinese and English interfaces
+### 🌐 Language Support
+- **Interface Languages**: This fork supports Simplified Chinese, Traditional Chinese, English, Japanese, Russian and Polish
 - **Font System**: Automatically adapts Chinese and English fonts with mixed-script support
 - **Rich Text Rendering**: Supports HTML-style tags (bold, italic, icons, line breaks, etc.)
 

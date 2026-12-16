@@ -89,10 +89,10 @@
   </n-modal>
 </template>
 <script setup lang="ts">
+import { uiText } from '@/locales';
 import CardFaceImport from './CardFaceImport.vue';
 import { FolderOpenOutline } from '@vicons/ionicons5';
 import { ref, shallowRef, computed, onMounted } from 'vue';
-import { useI18n } from 'vue-i18n';
 import { CardService, WorkspaceService } from '@/api';
 import { httpClient } from '@/api/http-client';
 import { listIcons, saveIcon } from '@/api/card-icons';
@@ -107,8 +107,7 @@ type Draft = CardData & {
 interface Prepared { card: Draft; source: string; mask: string; prompt: string }
 const props = defineProps<{ parentPath?: string; initialName?: string }>();
 const emit = defineEmits<{ close: []; 'open-card': [filename: string, cardType?: string] }>();
-const { locale } = useI18n();
-const tr = (zh: string, en: string) => locale.value === 'en' ? en : zh;
+const tr = uiText;
 const cards = ref<Entry[]>([]);
 const core = ref<Entry[]>([]);
 const loaded = ref(false);

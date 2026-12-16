@@ -36,7 +36,7 @@
         <div class="filter-row" v-if="group !== 'mine'">
           <div class="types">
             <button v-for="type in types" :key="type" :aria-pressed="category === type" @click="category = type">
-              {{ type === 'weakness' ? tr(type) : typeName(type, en) }}
+              {{ type === 'weakness' ? tr(type) : displayType(type) }}
             </button>
           </div>
           <n-radio-group v-model:value="version" size="small" :aria-label="tr('versionLabel')">
@@ -53,7 +53,7 @@
             <button v-for="item in filtered" :key="item.id" :aria-pressed="selectedId === item.id"
               @click="selectedId = item.id">
               {{ item.name }}
-              <small>{{ typeName(item.type, en) }} · {{ tr(item.version === '2.0' ? 'version20' : 'version10') }}</small>
+              <small>{{ displayType(item.type) }} · {{ tr(item.version === '2.0' ? 'version20' : 'version10') }}</small>
             </button>
           </div>
           <div v-if="filtered.length" class="preview">
@@ -71,7 +71,7 @@
               <n-spin v-if="!failed.has(cacheKey(item))" size="small" />
               <small v-else>{{ tr('preview') }}</small>
             </div>
-            {{ en ? item.labelEn : item.label }}
+            {{ displayTemplate(item) }}
           </button>
         </div>
         <div class="name-row">
@@ -99,6 +99,7 @@
 </template>
 
 <script setup lang="ts">
+import { uiText } from '@/locales';
 import { ref, computed, watch, reactive } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useMessage } from 'naive-ui';
@@ -116,9 +117,16 @@ const emit = defineEmits<{
   'update:show': [show: boolean];
   create: [payload: { card: TemplateCard; name: string }];
 }>();
-const { t, locale } = useI18n();
+const { t } = useI18n();
 const tr = (key: string) => t('workspaceMain.fileTree.template.' + key);
-const en = computed(() => locale.value === 'en');
+const displayType = (type: string) => uiText(typeName(type, false), typeName(type, true));
+const displayTemplate = (item: typeof cardTemplates[number]) => {
+  if (item.type === '遭遇小卡') return uiText(item.label, item.labelEn);
+  const type = displayType(item.type);
+  if (item.category === 'weakness') return uiText('弱点', 'Weakness') + ' · ' + type;
+  const faction = item.label.split(' · ')[1];
+  return faction ? type + ' · ' + uiText(faction, item.labelEn.split(' · ')[1] || faction) : type;
+};
 const message = useMessage();
 const report = (error: unknown) => message.error(error instanceof Error ? error.message : tr('failed'));
 const group = ref('player');
@@ -132,7 +140,7 @@ const name = ref('');
 const items = ref<TemplateSummary[]>([]);
 const search = ref('');
 const filtered = computed(() => items.value.filter(item =>
-  (item.name + ' ' + typeName(item.type, en.value)).toLowerCase().includes(search.value.trim().toLowerCase())));
+  (item.name + ' ' + displayType(item.type)).toLowerCase().includes(search.value.trim().toLowerCase())));
 const personal = ref<SavedTemplate>();
 const personalImage = ref('');
 const loading = ref(false);
@@ -250,7 +258,7 @@ function startEditor(card?: TemplateCard, initialName = '') {
   } else if (personal.value) {
     draft.value = { name: personal.value.name, original: personal.value, card };
   } else if (preset.value) {
-    draft.value = { name: en.value ? preset.value.labelEn : preset.value.label,
+    draft.value = { name: displayTemplate(preset.value),
       card: instantiate(card, cardName.value, version.value) };
   }
 }

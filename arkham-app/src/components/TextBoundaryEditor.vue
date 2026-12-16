@@ -9,8 +9,8 @@
         </div>
       </div>
       <figcaption>
-        <span>{{ english ? 'Default' : '默认边界' }}</span>
-        <span class="current">{{ english ? 'Current' : '当前边界' }}</span>
+        <span>{{ uiText('默认边界', 'Default') }}</span>
+        <span class="current">{{ uiText('当前边界', 'Current') }}</span>
       </figcaption>
     </figure>
 
@@ -21,8 +21,7 @@
           {{ t('cardEditor.panel.reset') }}
         </n-button>
       </header>
-      <p>{{ english ? 'Positive expands, negative shrinks (−50 to +50 px).'
-        : '正数外扩，负数内缩。范围为 −50 到 +50 px。' }}</p>
+      <p>{{ uiText('正数外扩，负数内缩。范围为 −50 到 +50 px。', 'Positive expands, negative shrinks (−50 to +50 px).') }}</p>
       <div v-for="edge in edges" :key="edge" class="boundary-row">
         <span>{{ label(edge) }}</span>
         <n-slider :value="body[edge]" :min="-50" :max="50" :aria-label="label(edge)"
@@ -40,8 +39,7 @@
           {{ t('cardEditor.panel.reset') }}
         </n-button>
       </header>
-      <p>{{ english ? 'Inset both sides of the flavor text (0 to 100 px).'
-        : '同时调整风味文本左右留白。范围为 0 到 100 px。' }}</p>
+      <p>{{ uiText('同时调整风味文本左右留白。范围为 0 到 100 px。', 'Inset both sides of the flavor text (0 to 100 px).') }}</p>
       <div class="boundary-row">
         <span>{{ paddingLabel }}</span>
         <n-slider :value="padding" :min="0" :max="100" :aria-label="paddingLabel"
@@ -55,6 +53,7 @@
 </template>
 
 <script setup lang="ts">
+import { uiText } from '@/locales';
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 
@@ -67,8 +66,8 @@ interface TextBoundary {
 
 const props = defineProps<{ cardType: string; textBoundary?: TextBoundary }>();
 const emit = defineEmits<{ 'update:text-boundary': [value: TextBoundary] }>();
-const { t, locale } = useI18n();
-const english = computed(() => locale.value === 'en');
+const { t } = useI18n();
+
 const label = (edge: Edge) => t('cardEditor.textBoundary.body.' + edge).replace(/ Boundary$/, '');
 const paddingLabel = computed(() => t('cardEditor.textBoundary.flavor.padding'));
 const pixels = (value: number) => value + ' px';

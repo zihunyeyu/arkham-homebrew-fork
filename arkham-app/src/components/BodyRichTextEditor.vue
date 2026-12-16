@@ -321,6 +321,7 @@
 </template>
 
 <script setup lang="ts">
+import { uiText } from '@/locales';
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { createCardTextChecker, applySuggestions, type TextSuggestion } from '@/utils/cardTextCheck';
@@ -351,8 +352,8 @@ const props = withDefaults(defineProps<Props>(), {
 });
 const emit = defineEmits<Emits>();
 
-const { t, locale } = useI18n();
-const tr = (zh: string, en: string) => locale.value === 'en' ? en : zh;
+const { t } = useI18n();
+const tr = uiText;
 const formatKeys = ['bold', 'italic', 'trait', 'center', 'right'] as const;
 const tip = (key: string) => t('bodyRichTextEditor.tooltip.' + key) +
   (key === 'bold' ? ' (Ctrl+B)' : key === 'italic' ? ' (Ctrl+I)' : '');

@@ -3,8 +3,8 @@
     :fields="candidates" :disabled="disabled" @working="emit('working', $event)" @apply="apply" />
 </template>
 <script setup lang="ts">
+import { uiText } from '@/locales';
 import { computed } from 'vue'
-import { useI18n } from 'vue-i18n'
 import AiTranslate from './AiTranslate.vue'
 
 const props = defineProps<{
@@ -15,7 +15,6 @@ const props = defineProps<{
   disabled?: boolean
 }>()
 const emit = defineEmits<{apply: [card: Record<string, any>]; working: [value: boolean]}>()
-const { locale } = useI18n()
 const labels = { name:['卡名','Name'], subtitle:['副标题','Subtitle'], body:['正文','Rules'], flavor:['风味文本','Flavor'] }
 const candidates = computed(() => {
   const result: {key:string; source:string; label:string; current?:string}[] = []
@@ -24,14 +23,14 @@ const candidates = computed(() => {
   for (const [key,title] of Object.entries(labels)) {
     if (props.fields?.includes(key) && typeof card[key] === 'string' && card[key].trim()) {
       const source = original[key] || card[key]
-      result.push({ key, source, label:title[locale.value==='en'?1:0], current: source !== card[key] ? card[key] : '' })
+      result.push({ key, source, label:uiText(title[0],title[1]), current: source !== card[key] ? card[key] : '' })
     }
   }
   if (props.fields?.includes('traits')) {
     for (const trait of card.traits || []) {
       const source = original['trait:' + trait] || trait
       const key = 'trait:' + source
-      if (!result.some(f => f.key === key)) result.push({key,source,label:locale.value==='en'?'Trait':'特性',current:source!==trait?trait:''})
+      if (!result.some(f => f.key === key)) result.push({key,source,label:uiText('特性', 'Trait'),current:source!==trait?trait:''})
     }
   }
   return result

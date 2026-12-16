@@ -40,10 +40,10 @@
 </template>
 
 <script setup lang="ts">
+import { uiText } from '@/locales';
 import AiTranslate from './AiTranslate.vue';
 import BodyRichTextEditor from './BodyRichTextEditor.vue';
 import { computed } from 'vue';
-import { useI18n } from 'vue-i18n';
 import { missingTraitTranslations } from '@/utils/glossary';
 import { entries, loadGlossary, loadingGlossary } from '@/utils/useGlossary';
 import type { CardTranslations } from '@/api/types';
@@ -60,8 +60,7 @@ const emit = defineEmits<{
   'update:target': [code: string];
   'update:translations': [value?: CardTranslations];
 }>();
-const { locale } = useI18n();
-const tr = (zh: string, en: string) => locale.value === 'en' ? en : zh;
+const tr = uiText;
 const source = computed(() => props.side === 'front' ? props.card : props.card.back || {});
 const sourceCode = computed(() => props.card.language || 'zh');
 const sourceLabel = computed(() => {

@@ -31,16 +31,16 @@
         <input v-else v-model="custom" type="number" inputmode="numeric" :min="minimum" :max="maximum"
           :aria-label="label" :placeholder="minimum + ' – ' + maximum" @keydown.enter.prevent="confirm" />
         <n-button size="small" type="primary" :disabled="!valid" @click="confirm">
-          {{ locale === 'en' ? 'Apply' : '确定' }}
+          {{ uiText('确定', 'Apply') }}
         </n-button>
       </div>
       <template v-if="compound">
         <button type="button" class="scale" :disabled="!canScale" :aria-pressed="!!customPer" @click="toggleScale">
           <span class="glyph" aria-hidden="true">{{ investigator }}</span>
-          {{ locale === 'en' ? 'Per investigator' : '按调查员人数计算' }}
+          {{ uiText('按调查员人数计算', 'Per investigator') }}
         </button>
         <details v-if="field.helpText">
-          <summary>{{ locale === 'en' ? 'Examples' : '查看示例' }}</summary>
+          <summary>{{ uiText('查看示例', 'Examples') }}</summary>
           {{ field.helpText.trim() }}
         </details>
       </template>
@@ -49,6 +49,7 @@
 </template>
 
 <script setup lang="ts">
+import { uiText } from '@/locales';
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { FormField } from '@/config/cardTypeConfigs';
@@ -58,7 +59,7 @@ import { DREAM, perInvestigator, statChoices, statValue } from '@/utils/cardStat
 
 const props = defineProps<{ field: FormField; label: string; value?: number | string | null }>();
 const emit = defineEmits<{ 'update:value': [value: number | string] }>();
-const { locale, t } = useI18n();
+const { t } = useI18n();
 
 const kind = computed(() => props.field.key);
 const compound = computed(() => props.field.type === 'text');
@@ -89,11 +90,11 @@ const maximum = computed(() => props.field.max ?? 99);
 const choices = computed(() => statChoices(props.field));
 
 function display(value: number | string) {
-  if (value === '') return locale.value === 'en' ? 'Blank' : '留空';
+  if (value === '') return uiText('留空', 'Blank');
   if (value === DREAM) return t('cardEditor.field.dreaming');
   if (value === -2) {
     if (kind.value === 'cost') return 'X';
-    if (kind.value === 'level') return locale.value === 'en' ? 'Custom' : '定制';
+    if (kind.value === 'level') return uiText('定制', 'Custom');
     return '∞';
   }
   return value === -1 ? '–' : String(value);

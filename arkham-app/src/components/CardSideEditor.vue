@@ -38,10 +38,10 @@
                 <div v-if="tab.key === 'art'" class="art-heading">
                     <n-radio-group v-if="canReplaceArt" :value="Number(useExternal)" size="small"
                         @update:value="updateSideData('use_external_image', $event)">
-                        <n-radio-button :value="0">{{ locale === 'en' ? 'Illustration' : '卡面插画' }}</n-radio-button>
-                        <n-radio-button :value="1">{{ locale === 'en' ? 'Full card' : '整卡替换' }}</n-radio-button>
+                        <n-radio-button :value="0">{{ uiText('卡面插画', 'Illustration') }}</n-radio-button>
+                        <n-radio-button :value="1">{{ uiText('整卡替换', 'Full card') }}</n-radio-button>
                     </n-radio-group>
-                    <n-text v-if="useExternal" depth="3">{{ locale === 'en' ? 'Replaces the entire face, including text and frame.' : '整张图片将覆盖卡框和文字，原插画会保留。' }}</n-text>
+                    <n-text v-if="useExternal" depth="3">{{ uiText('整张图片将覆盖卡框和文字，原插画会保留。', 'Replaces the entire face, including text and frame.') }}</n-text>
                 </div>
                 <div v-if="tab.key === 'text'" class="layout-action">
                     <TextFieldTabs :tabs="textTabs" :selected="textTabs[textIndex]?.key || ''"
@@ -70,7 +70,7 @@
                             </template>
                             <div class="boundary-settings" role="dialog" :aria-label="t('cardEditor.panel.advancedTextLayout')"
                                 :style="{ maxHeight: 'min(96dvh, ' + layoutSpace + 'px)' }" @keydown.esc.stop="showTextBoundaryModal = false">
-                                <n-button quaternary size="small" class="close-boundary" :aria-label="locale === 'en' ? 'Close' : '关闭'"
+                                <n-button quaternary size="small" class="close-boundary" :aria-label="uiText('关闭', 'Close')"
                                     @click="showTextBoundaryModal = false">
                                     <template #icon><n-icon :component="CloseOutline" /></template>
                                 </n-button>
@@ -173,6 +173,7 @@
 </template>
 
 <script setup lang="ts">
+import { uiText } from '@/locales';
 import { CloseOutline, OptionsOutline, HelpCircleOutline } from '@vicons/ionicons5';
 
 import { ref, computed, reactive, watch, useId } from 'vue';

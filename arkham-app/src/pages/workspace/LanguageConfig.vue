@@ -6,7 +6,7 @@
       <div class="header-actions">
         <n-button @click="showGlossary = true">
           <template #icon><n-icon :component="BookOutline" /></template>
-          {{ locale === 'en' ? 'Glossary' : '词汇库' }}
+          {{ uiText('词汇库', 'Glossary') }}
         </n-button>
         <n-button @click="showLocalizer = true">
           <template #icon><n-icon :component="LanguageOutline" /></template>
@@ -253,6 +253,7 @@
 </template>
 
 <script setup lang="ts">
+import { uiText } from '@/locales';
 import { defineAsyncComponent, computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { readPosition, remember } from '@/utils/workspaceSession';
 import { useMessage } from 'naive-ui';
@@ -276,7 +277,7 @@ const showGlossary = ref(false);
 const NovellaLocalizer = defineAsyncComponent(() => import('@/components/NovellaLocalizer.vue'));
 const emit = defineEmits<{ 'open-card': [filename: string] }>();
 const showLocalizer = ref(false);
-const { t, locale } = useI18n();
+const { t } = useI18n();
 const message = useMessage();
 
 const languages = ref<LanguageConfigItem[]>([]);

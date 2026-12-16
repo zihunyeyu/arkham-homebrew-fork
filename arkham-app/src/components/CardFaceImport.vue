@@ -92,9 +92,9 @@
   </section>
 </template>
 <script setup lang="ts">
+import { uiText } from '@/locales';
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import ImportTranslation from './ImportTranslation.vue';
-import { useI18n } from 'vue-i18n';
 import { CloudUploadOutline } from '@vicons/ionicons5';
 import { CardService } from '@/api';
 import { httpClient } from '@/api/http-client';
@@ -108,8 +108,7 @@ interface Imported {
 }
 const props = defineProps<{ ai: boolean; busy: boolean; core: {code: string; name: string; real_name: string}[] }>();
 const emit = defineEmits<{ working: [value: boolean]; ready: [card?: Draft, filename?: string] }>();
-const { locale } = useI18n();
-const tr = (zh: string, en: string) => locale.value === 'en' ? en : zh;
+const tr = uiText;
 const langs = ['简体中文','English','繁體中文','Deutsch','Français','Italiano','Polski','Español','日本語','Русский']
   .map((label, i) => ({ label, value: ['zh','en','zh-CHT','de','fr','it','pl','es','ja','ru'][i] }));
 const outputLanguages = langs.filter(({ value }) => ['zh', 'en', 'zh-CHT', 'pl', 'ja', 'ru'].includes(value));

@@ -95,14 +95,13 @@
 </template>
 
 <script setup lang="ts">
+import { uiText } from '@/locales';
 import { computed, onMounted, ref, watch } from 'vue';
-import { useI18n } from 'vue-i18n';
 import { getAISettings, saveAISettings, testAISettings, type AISettings } from '@/api/ai';
 
 type Provider = AISettings['provider'];
 const emit = defineEmits<{ saved: [settings: AISettings]; busy: [value: boolean] }>();
-const { locale } = useI18n();
-const tr = (zh: string, en: string) => locale.value === 'en' ? en : zh;
+const tr = uiText;
 const presets = [
   { name: 'Ollama', url: 'http://127.0.0.1:11434/v1' },
   { name: 'LM Studio', url: 'http://127.0.0.1:1234/v1' },

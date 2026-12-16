@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, shallowRef, computed, watch, defineAsyncComponent, onUnmounted } from 'vue';
-import { NConfigProvider, NGlobalStyle, NMessageProvider, darkTheme, zhCN, dateZhCN } from 'naive-ui';
+import { NConfigProvider, NGlobalStyle, NMessageProvider, darkTheme, zhCN, dateZhCN, zhTW, dateZhTW, enUS, dateEnUS, jaJP, dateJaJP, ruRU, dateRuRU, plPL, datePlPL } from 'naive-ui';
 import { useI18n } from 'vue-i18n';
 import type { GlobalTheme, GlobalThemeOverrides } from 'naive-ui';
 import HomePage from './pages/HomePage.vue';
@@ -8,6 +8,11 @@ import { DirectoryService } from '@/api/directory-service';
 import { ConfigService } from '@/api';
 import { setLanguage } from '@/locales';
 import { matchesWorkspace, readPosition, startSession } from '@/utils/workspaceSession';
+const componentLocales = {
+  zh: [zhCN, dateZhCN], 'zh-CHT': [zhTW, dateZhTW], en: [enUS, dateEnUS],
+  ja: [jaJP, dateJaJP], ru: [ruRU, dateRuRU], pl: [plPL, datePlPL],
+} as const;
+const activeLocale = computed(() => componentLocales[locale.value as keyof typeof componentLocales] ?? componentLocales.zh);
 const WorkspacePage = defineAsyncComponent(() => import("./pages/WorkspacePage.vue"));
 
 // 主题状态：优先读本地记录，其次跟随系统（参考 mc-i10n 的双主题）
@@ -38,7 +43,6 @@ onUnmounted(() => {
   systemTheme.removeEventListener('change', refreshTheme);
 });
 const { locale } = useI18n();
-watch(locale, lang => { document.documentElement.lang = lang === 'zh' ? 'zh-CN' : lang }, { immediate: true });
 // Naive UI 会对传入的颜色计算透明度，读取实际色值而非 CSS var() 表达式。
 const overrides = shallowRef<GlobalThemeOverrides>();
 watch(isDark, dark => {
@@ -106,7 +110,7 @@ async function restoreWorkspace(path: string) {
       return;
     }
     const config = await ConfigService.getConfig().catch(() => null);
-    if (config?.language === 'en' || config?.language === 'zh') setLanguage(config.language);
+    if (config?.language) setLanguage(config.language);
     workspaceParams.value = {mode: 'folder', projectPath: path,
       projectName: path.split(/[/\\]/).filter(Boolean).pop() || path};
     currentPage.value = 'workspace';
@@ -121,7 +125,7 @@ if (previous) void restoreWorkspace(previous.path);
 
 <template>
   <n-config-provider :theme="theme" :theme-overrides="overrides"
-    :locale="locale === 'zh' ? zhCN : null" :date-locale="locale === 'zh' ? dateZhCN : null" >
+    :locale="activeLocale[0]" :date-locale="activeLocale[1]" >
     <n-global-style />
     <n-message-provider>
       <!-- 首页 -->

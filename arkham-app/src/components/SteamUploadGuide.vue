@@ -3,10 +3,7 @@
     <header>
       <h4>{{ guide('steamGuideTitle') }}</h4>
       <select v-model="language" :aria-label="guide('steamGuideTitle')">
-        <option value="zh">简体中文</option>
-        <option value="en">English</option>
-        <option value="ja">日本語</option>
-        <option value="ru">Русский</option>
+        <option v-for="item in interfaceLanguages" :key="item.key" :value="item.key">{{ item.label }}</option>
       </select>
     </header>
     <n-alert type="warning" style="margin-bottom: 1rem;">
@@ -48,12 +45,12 @@ import steamCloudGuide01 from '@/assets/steam-cloud/01.png';
 import steamCloudGuide02 from '@/assets/steam-cloud/02.png';
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { steamGuides } from '@/locales/steamGuides';
+import { interfaceLanguages } from '@/locales';
 
 const { t, locale } = useI18n();
 const language = ref(locale.value);
 function guide(key: string) {
-  return steamGuides[language.value]?.[key] ?? t('contentPackage.upload.dialog.' + key, {}, { locale: language.value });
+  return t('contentPackage.upload.dialog.' + key, {}, { locale: language.value });
 }
 </script>
 

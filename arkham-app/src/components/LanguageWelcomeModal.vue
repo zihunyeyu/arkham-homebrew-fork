@@ -36,12 +36,8 @@
               :aria-pressed="selectedLanguage === language.key" @click="selectLanguage(language.key)"
             >
               <div class="language-card">
-                <div class="language-flag">
-                  <n-icon size="32" :component="language.icon" />
-                </div>
                 <div class="language-info">
                   <h3 class="language-name">{{ language.label }}</h3>
-                  <p class="language-native">{{ language.nativeName }}</p>
                 </div>
                 <div class="language-check" v-if="selectedLanguage === language.key">
                   <n-icon size="20" :component="CheckmarkCircle" color="var(--blue)" />
@@ -72,13 +68,12 @@
 </template>
 
 <script setup lang="ts">
+import { interfaceLanguages as languageOptions, setLanguage } from '@/locales';
 import { ref, computed, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
   LanguageOutline,
-  CheckmarkCircle,
-  GlobeOutline,
-  LanguageSharp
+  CheckmarkCircle
 } from '@vicons/ionicons5';
 
 
@@ -102,28 +97,13 @@ const showLanguageModal = computed({
   set: (value) => emit('update:show', value)
 });
 
-const selectedLanguage = ref<string>('');
+const selectedLanguage = ref<string>(locale.value);
 
-
-// 语言选项配置
-const languageOptions = [
-  {
-    key: 'zh',
-    label: '中文',
-    nativeName: '简体中文',
-    icon: LanguageSharp
-  },
-  {
-    key: 'en',
-    label: 'English',
-    nativeName: 'English',
-    icon: GlobeOutline
-  }
-];
 
 // 选择语言
 const selectLanguage = (languageKey: string) => {
   selectedLanguage.value = languageKey;
+  setLanguage(languageKey);
 };
 
 const confirmLanguage = () => {
@@ -142,16 +122,14 @@ watch(() => props.show, (newShow) => {
 </script>
 
 <style scoped>
-.language-welcome-content { color: var(--fg); text-align: center; padding: 12px 0; }
+.language-welcome-content { color: var(--fg); text-align: center; padding: 4px 0; max-height: 78dvh; overflow-y: auto; }
 .welcome-title { font-size: 21px; margin-top: 8px; }
-.welcome-subtitle, .language-native { color: var(--fg-3); margin: 6px 0; }
-.language-grid { display: grid; gap: 10px; margin: 24px 0; }
+.welcome-subtitle { color: var(--fg-3); margin: 6px 0; }
+.language-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(144px, 1fr)); gap: 10px; margin: 24px 0; }
 .language-option { text-align: left; padding: 12px 16px; border: 1px solid var(--line); border-radius: 10px; }
 .language-option:hover, .selected { border-color: var(--blue-line); background: var(--blue-bg); }
 .language-card { display: flex; align-items: center; gap: 14px; }
-.language-flag { color: var(--blue); }
-.language-name { font-size: 16px; }
-.language-native { margin: 2px 0 0; font-size: 13px; }
+.language-name { font-size: 15px; margin: 0; }
 .language-check { margin-left: auto; }
 .confirm-btn { width: 100%; }
 </style>

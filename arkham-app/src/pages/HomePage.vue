@@ -94,7 +94,7 @@ import { DirectoryService } from '@/api/directory-service'
 import { ConfigService } from '@/api'
 import type { RecentDirectoryItem } from '@/api/types'
 import { ApiError } from '@/api/http-client'
-import { setLanguage } from '@/locales'
+import { setLanguage, interfaceLanguages as languages } from '@/locales'
 import LanguageWelcomeModal from '@/components/LanguageWelcomeModal.vue'
 
 defineProps<{ isDark: boolean }>()
@@ -104,7 +104,6 @@ const emit = defineEmits<{
 }>()
 const { t, locale } = useI18n()
 const message = useMessage()
-const languages = [{ label: '中文', key: 'zh' }, { label: 'English', key: 'en' }]
 const savingLanguage = ref(false)
 const welcome = ref(false)
 const online = ref(false)

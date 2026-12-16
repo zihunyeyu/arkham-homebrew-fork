@@ -49,6 +49,11 @@ export default {
 
   // FormEditPanel component
   panel: {
+    loadFromCacheFailed: 'Could not load the draft',
+    noUnsavedFiles: 'No unsaved files',
+    saveAllSuccess: 'Saved {count} files',
+    saveAllPartial: 'Saved {success} files. Failed to save {failed}.',
+    saveAllFailed: 'Save failed',
     expand: 'Expand',
     collapse: 'Collapse',
     close:'close',
@@ -278,7 +283,24 @@ export default {
   },
 
   // Class Selector
+  scenarioGroups: {
+    title: 'Combined token effects',
+    tokensLabel: 'Tokens',
+    tokensPlaceholder: 'Select tokens for this group',
+    tokensHint: 'Each token can only be used once',
+    textLabel: 'Effect text',
+    textPlaceholder: 'Enter the effect for this group',
+    add: 'Add group',
+    remove: 'Remove group',
+    groupLabel: 'Group {index}',
+    allUsedHint: 'All available tokens are in use',
+    tokenSkull: 'Skull',
+    tokenCultist: 'Cultist',
+    tokenTablet: 'Tablet',
+    tokenElderThing: 'Elder Thing',
+  },
   classSelector: {
+    selectedSubclasses: 'Selected classes (click to remove)',
     guardian: 'Guardian',
     seeker: 'Seeker',
     rogue: 'Rogue',

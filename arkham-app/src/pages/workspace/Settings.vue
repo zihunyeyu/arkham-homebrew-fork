@@ -13,12 +13,11 @@
         <section class="settings-section ai-entry">
           <div>
             <h3>{{ aiTitle }}</h3>
-            <p>{{ locale === 'en' ? 'Translate card text with a local model or cloud API. Review prompts and set terminology for this workspace.'
-              : '用本地模型或云端 API 翻译卡牌文本，查看提示词并设置当前工作区的术语。' }}</p>
+            <p>{{ uiText('用本地模型或云端 API 翻译卡牌文本，查看提示词并设置当前工作区的术语。', 'Translate card text with a local model or cloud API. Review prompts and set terminology for this workspace.') }}</p>
           </div>
           <n-button type="primary" secondary @click="aiOpen = true">
             <template #icon><n-icon :component="OptionsOutline" /></template>
-            {{ locale === 'en' ? 'AI settings' : '配置 AI' }}
+            {{ uiText('配置 AI', 'AI settings') }}
           </n-button>
         </section>
         <n-modal v-model:show="aiOpen" preset="card" style="width:min(640px,94vw);max-height:92dvh;overflow:auto"
@@ -146,8 +145,7 @@
           <div class="setting-item">
             <label>{{ $t('settings.sections.language.interface') }}</label>
             <select v-model="config.language" @change="handleLanguageChange">
-              <option value="zh">{{ $t('settings.sections.language.chinese') }}</option>
-              <option value="en">{{ $t('settings.sections.language.english') }}</option>
+              <option v-for="item in interfaceLanguages" :key="item.key" :value="item.key">{{ item.label }}</option>
             </select>
           </div>
         </div>
@@ -181,6 +179,7 @@
 </template>
 
 <script setup lang="ts">
+import { uiText } from '@/locales';
 import CardIconEditor from '@/components/CardIconEditor.vue';
 import AiSettings from '@/components/AiSettings.vue';
 import { OptionsOutline } from '@vicons/ionicons5';
@@ -189,7 +188,7 @@ import { useI18n } from 'vue-i18n';
 import { ConfigService, WorkspaceService } from '@/api';
 import { GitHubService } from '@/api/github-service';
 import type { ConfigData, TreeOption, GitHubRepository } from '@/api/types';
-import { setLanguage } from '@/locales';
+import { setLanguage, interfaceLanguages } from '@/locales';
 
 // 扩展TreeOption类型以包含相对路径
 interface ExtendedTreeOption extends TreeOption {
@@ -197,10 +196,10 @@ interface ExtendedTreeOption extends TreeOption {
 }
 
 // 国际化
-const { t, locale } = useI18n();
+const { t } = useI18n();
 const aiOpen = ref(false);
 const aiBusy = ref(false);
-const aiTitle = computed(() => locale.value === 'en' ? 'AI translation' : 'AI 翻译');
+const aiTitle = computed(() => uiText('AI 翻译', 'AI translation'));
 
 // 响应式数据
 const loading = ref(true);

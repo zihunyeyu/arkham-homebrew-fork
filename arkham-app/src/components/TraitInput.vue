@@ -17,13 +17,13 @@
         <small v-if="item.hint">{{ item.hint }}</small>
       </button>
     </div>
-    <div class="hint">{{ locale === 'en' ? '↵ Select · Esc Keep typed text' : '↵ 选用 · Esc 保留输入' }}</div>
+    <div class="hint">{{ uiText('↵ 选用 · Esc 保留输入', '↵ Select · Esc Keep typed text') }}</div>
   </n-popover>
 </template>
 
 <script setup lang="ts">
+import { uiText } from '@/locales';
 import { computed, nextTick, onMounted, ref, useId } from 'vue';
-import { useI18n } from 'vue-i18n';
 import { suggestTraits } from '@/utils/glossary';
 import { entries, loadGlossary, predictionEnabled } from '@/utils/useGlossary';
 
@@ -32,7 +32,6 @@ const props = defineProps<{
 }>();
 const value = defineModel<string>({ required: true });
 const emit = defineEmits<{ confirm: []; cancel: [] }>();
-const { locale } = useI18n();
 const input = ref<HTMLInputElement>();
 const listId = useId();
 const active = ref(0);

@@ -67,8 +67,8 @@
   </n-modal>
 </template>
 <script setup lang="ts">
+import { uiText } from '@/locales';
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
-import { useI18n } from 'vue-i18n'
 import { LanguageOutline } from '@vicons/ionicons5'
 import AiSettings from './AiSettings.vue'
 import { getAISettings, translateFields, type AISettings, type TranslationInput } from '@/api/ai'
@@ -78,8 +78,7 @@ import { missingTraitTranslations } from '@/utils/glossary'
 interface Field { key: string; source: string; label: string; current?: string }
 const props = defineProps<{ source: string; target: string; fields: Field[]; disabled?: boolean }>()
 const emit = defineEmits<{ apply: [changes: Record<string,string>]; working: [value: boolean] }>()
-const { locale } = useI18n()
-const tr = (zh:string,en:string) => locale.value === 'en' ? en : zh
+const tr = uiText;
 const show = ref(false), configure = ref(false), review = ref(false), loading = ref(false)
 const configBusy = ref(false), translating = ref(false)
 const busy = computed(() => translating.value || configBusy.value)
@@ -150,8 +149,8 @@ async function generate() {
       const r = await translateFields(settings.value,props.source,props.target,inputs.map(payload))
       if (id!==generation) return
       inputs.forEach((f,i) => proposed[f.key] = r.translations[i])
-      stats.value = tr(`模型处理 ${r.sent} 项，缓存或去重 ${r.cached} 项，词库 ${localCount.value} 项`,
-        `Model ${r.sent} · cached or deduplicated ${r.cached} · glossary ${localCount.value}`) +
+      stats.value = tr('模型处理 {sent} 项，缓存或去重 {cached} 项，词库 {local} 项', 'Model {sent} · cached {cached} · glossary {local}')
+        .replace('{sent}', String(r.sent)).replace('{cached}', String(r.cached)).replace('{local}', String(localCount.value)) +
         (r.tokens == null ? '' : ` · ${r.tokens} tokens`)
     }
     draft.value = proposed

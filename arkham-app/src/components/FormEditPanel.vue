@@ -123,7 +123,7 @@
                                 @update-tts-script="updateTtsScript">
                                 <n-form-item :label="$t('cardEditor.panel.cardRemarks')" label-placement="top" size="small">
                                     <n-input type="textarea" :value="cardRemarks" :maxlength="200" show-count
-                                        :placeholder="locale === 'en' ? 'Appended to the TTS description' : '导出时显示在 TTS 物品描述中，位于副标题下方'"
+                                        :placeholder="uiText('导出时显示在 TTS 物品描述中，位于副标题下方', 'Appended to the TTS description')"
                                         :autosize="{ minRows: 2, maxRows: 5 }"
                                         @update:value="updateCardSideData(currentSide, 'requirements', $event)" />
                                 </n-form-item>
@@ -272,6 +272,7 @@
 </template>
 
 <script setup lang="ts">
+import { uiText } from '@/locales';
 import WatermarkControl from './WatermarkControl.vue';
 import type { WatermarkOptions } from '@/api/types';
 import { ref, computed, reactive, watch, onMounted, onUnmounted, nextTick } from 'vue';
@@ -338,14 +339,27 @@ const message = useMessage();
 
 // 动态获取当前语言的配置
 const cardTypeConfigs = computed(() => {
-    const baseConfigs = locale.value === 'en' ? cardTypeConfigsEn : cardTypeConfigsZh;
-    const cardBacks = locale.value === 'en' ? cardBackConfigsEn : cardBackConfigsZh;
-    return { ...baseConfigs, ...cardBacks };
+    if (locale.value === 'en') return { ...cardTypeConfigsEn, ...cardBackConfigsEn };
+    const configs = { ...cardTypeConfigsZh, ...cardBackConfigsZh };
+    if (locale.value === 'zh') return configs;
+    const label = (text: string) => uiText(text, text);
+    return Object.fromEntries(Object.entries(configs).map(([key, config]) => [key, {
+        ...config,
+        field_type_display: config.field_type_display && label(config.field_type_display),
+        fields: config.fields.map(field => ({
+            ...field, name: label(field.name),
+            helpText: field.helpText && label(field.helpText),
+            options: field.options?.map(item => ({ ...item, label: label(item.label) })),
+        })),
+    }]));
 });
 
 const cardTypeOptions = computed(() => {
     const options = locale.value === 'en' ? cardTypeOptionsEn : cardTypeOptionsZh;
-    return options.map(option => ({ ...option, label: option.label.replace(/^[^\p{L}\p{N}]+/u, '').replace(/ -+$/, '') }));
+    return options.map(option => {
+        const label = option.label ?? option.value;
+        return { ...option, label: uiText(label, label).replace(/^[^\p{L}\p{N}]+/u, '').replace(/ -+$/, '') };
+    });
 });
 
 // ============== 哈希计算辅助方法 ==============
@@ -678,11 +692,11 @@ function toggleTranslations() {
 const activeGroup = computed(() => getActiveFieldGroupKey(currentSide.value));
 const canTranslate = computed(() => !!(ready.value && currentCardData.type && targets.value.length));
 const translationLabel = computed(() => translationLanguage.value
-    ? (locale.value === 'en' ? 'Original' : '返回原稿')
-    : (locale.value === 'en' ? 'Translate' : '多语言'));
+    ? (uiText('返回原稿', 'Original'))
+    : (uiText('多语言', 'Translate')));
 const saveAllLabel = computed(() => t('cardEditor.panel.saveAll') + ' (' + props.unsavedFilesCount + ')');
 const packageOptions = computed(() => [
-    { label: locale.value === 'en' ? 'Source card' : '单卡原稿', value: '' },
+    { label: uiText('单卡原稿', 'Source card'), value: '' },
     ...cardPackages.value.map(pkg => ({ label: pkg.name, value: pkg.path }))
 ]);
 const canFlip = computed(() => ready.value && isDoubleSided.value);

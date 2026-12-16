@@ -228,7 +228,7 @@
           <n-text depth="3">{{ imageDimensions }} px</n-text>
         </div>
         <n-upload class="replace-upload" :file-list="[]" :show-file-list="false" accept="image/*" @change="handleFileChange" :max="1">
-          <n-button size="small">{{ locale === 'en' ? 'Replace' : '更换图片' }}</n-button>
+          <n-button size="small">{{ uiText('更换图片', 'Replace') }}</n-button>
         </n-upload>
         <n-popconfirm @positive-click="$emit('remove-image')">
           <template #trigger>
@@ -236,7 +236,7 @@
               <template #icon><n-icon :component="TrashOutline" /></template>
             </n-button>
           </template>
-          {{ locale === 'en' ? 'Remove this image and its layout?' : '移除此图片及其布局设置？' }}
+          {{ uiText('移除此图片及其布局设置？', 'Remove this image and its layout?') }}
         </n-popconfirm>
       </div>
       <slot name="editor"><img :src="imageSource" class="full-card" :alt="getCleanFieldName(field.name)" /></slot>
@@ -305,6 +305,7 @@
 </template>
 
 <script setup lang="ts">
+import { uiText } from '@/locales';
 import CardIconEditor from '@/components/CardIconEditor.vue';
 import { ref, computed, h } from 'vue';
 import type { UploadFileInfo } from 'naive-ui';
@@ -350,7 +351,7 @@ const emit = defineEmits<{
   'remove-image': [];
 }>();
 
-const { t, locale } = useI18n();
+const { t } = useI18n();
 const uniqueName = computed(() => /<独特>|🏅/.test(String(props.value ?? '')));
 const plainName = computed(() => String(props.value ?? '').replace(/<独特>|🏅/g, ''));
 function updateName(name: string) {

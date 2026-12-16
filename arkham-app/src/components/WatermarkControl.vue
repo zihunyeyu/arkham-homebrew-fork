@@ -43,14 +43,13 @@
   </div>
 </template>
 <script setup lang="ts">
+import { uiText } from '@/locales';
 import { ref, computed, watch } from 'vue';
-import { useI18n } from 'vue-i18n';
 import { httpClient } from '@/api/http-client';
 import type { WatermarkOptions } from '@/api/types';
 const props = defineProps<{ modelValue?: WatermarkOptions; front?: string; back?: string; side?: string }>();
 const emit = defineEmits<{ 'update:modelValue': [value: WatermarkOptions | undefined]; ready: [value:boolean] }>();
-const { locale } = useI18n();
-const tr = (zh:string, en:string) => locale.value.startsWith('zh') ? zh : en;
+const tr = uiText;
 const kind = ref<'ffg'|'svg'|'none'>(props.modelValue?.kind ?? 'none');
 const opacity = ref(props.modelValue?.opacity ?? 28);
 const scale = ref(props.modelValue?.scale ?? 62);
