@@ -159,6 +159,7 @@ function updateFields(fields: Record<string, string>) {
 .field { padding: 14px 0; border-top: 1px solid var(--line); }
 .caption { justify-content: space-between; margin-bottom: 7px; min-height: 22px; }
 .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 14px; align-items: start; }
+.original, .pair :deep(.n-input input) { font-family: var(--card-text-font); }
 .original { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; color: var(--fg-2); padding: 5px 0; }
 @container (max-width: 610px) {
   .pair { grid-template-columns: minmax(0, 1fr); gap: 4px; }

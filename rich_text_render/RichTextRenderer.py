@@ -162,8 +162,8 @@ class FontCache:
         return font_obj
 
     def font_for_char(self, char, font, name):
-        # 未翻译的原文也会进入西文卡面。仅在当前字体缺字时回退，保留自定义字体和图标。
-        if (self.font_manager.lang in ('zh', 'zh-CHT', 'ja') or name == 'arkham-icons'
+        # 多语言预览会沿用未翻译的中文。只替换缺字，保留日文字形与卡牌图标。
+        if (self.font_manager.lang in ('zh', 'zh-CHT') or name == 'arkham-icons'
                 or not _CJK.match(char)):
             return font, name
         # Pillow 没有公开 cmap。用保留码位取得此字号的 .notdef 字形作比较。
@@ -171,9 +171,11 @@ class FontCache:
         if key not in self._missing_glyph:
             self._missing_glyph[key] = bytes(font.getmask('\uffff'))
         if bytes(font.getmask(char)) == self._missing_glyph[key]:
-            fallback = self.get_font('simfang', font.size)
+            # 思源黑体与 Noto CJK 使用相同的字面高度和基线。
+            family = 'SourceHanSansSC-Regular' if self.font_manager.lang == 'ja' else 'simfang'
+            fallback = self.get_font(family, font.size)
             if fallback is not None:
-                return fallback, 'simfang'
+                return fallback, family
         return font, name
 
 
@@ -1281,6 +1283,7 @@ class RichTextRenderer:
                                 'text': char,
                                 'font': char_font,
                                 'font_name': char_name,
+                                'layout_font': font_name_local,
                                 'width': c_w,
                                 'height': c_h,
                                 'spaced_height': spaced_h,
@@ -1525,7 +1528,7 @@ class RichTextRenderer:
                     current_y += segment['spaced_height']
                 else:
                     offset_y = 0
-                    if text_obj.font_name == 'SourceHanSansSC-Regular':
+                    if segment.get('layout_font', text_obj.font_name) == 'SourceHanSansSC-Regular':
                         offset_y = -(text_obj.font_size * 0.4)
                     glyph_x = current_x + segment.get('inset', 0)
                     offset_y += segment['offset_y']

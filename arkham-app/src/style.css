@@ -47,7 +47,10 @@ pre {
   font-family: 'Fira Code', ui-monospace, monospace;
 }
 
-:root { --mark: url('./assets/mark.svg'); }
+:root {
+  --mark: url('./assets/mark.svg');
+  --card-text-font: 'ArkhamTextIcons', var(--font);
+}
 .workspace-main-container .pane-header > .n-space { width: 100%; }
 #app > .n-config-provider { height: 100%; }
 @supports (height: 100dvh) {

@@ -172,6 +172,7 @@ function apply() {
 .note,.previous,.host,small,p { color:var(--fg-2) }
 p { margin:0; line-height:1.6; font-size:13px }
 .item { border-top:1px solid var(--line); padding:9px 0 0; display:grid; gap:6px; min-width:0 }
+.source, .previous, .item :deep(.n-input textarea) { font-family: var(--card-text-font); }
 .source,.previous { white-space:pre-wrap; overflow-wrap:anywhere; font-size:13px; line-height:1.55; padding-left:22px }
 .note { margin-left:6px; font-size:12px; color:var(--blue) }
 </style>
