@@ -1,251 +1,123 @@
-# 🎴 阿卡姆印牌姬
+# 阿卡姆印牌姬 · 卡牌设计工坊
 
----
+[原作者 小小银同学](https://github.com/xziying44/arkham-homebrew) · [本分支](https://github.com/zihunyeyu/arkham-homebrew-fork/tree/feature/card-studio) · [English](README_en.md) · [Русский](README_ru.md) · [MIT 许可](LICENSE)
 
-<p align="center">
-  <img src="https://img.shields.io/badge/release-v3.2-orange" alt="release v3.2" />
-  <a href="https://github.com/xziying44/arkham-homebrew/blob/main/LICENSE">
-    <img src="https://img.shields.io/badge/license-MIT-green" alt="license: MIT" />
-  </a>
-  <img src="https://img.shields.io/badge/python-3.11%2B-blue?logo=python" alt="python 3.11+" />
-  <img src="https://img.shields.io/badge/vue-3.x-42b883?logo=vue.js" alt="vue 3" />
-  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-informational" alt="Platform: Windows | macOS" />
-</p>
+为《诡镇奇谈：卡牌版》制作自定义卡牌。从一张调查员的正反面开始，给同一份原稿添加译文，再把调查员和签名卡编入内容包，导出供打印、Tabletop Simulator 或 arkham.build 使用的文件。
 
-<p align="center">
-  <strong>简体中文</strong> |
-  <a href="./README_en.md">English</a> |
-  <a href="./README_ru.md">Русский</a>
-</p>
+这里是基于 **小小银同学** 的 [arkham-homebrew](https://github.com/xziying44/arkham-homebrew) 继续开发的 `feature/card-studio` 分支。工作区、第二季制卡、多语言和内容包流程均有改动。要使用下图中的功能，请按[本分支启动方式](#启动本分支)运行。上游发行版和其他语言的旧版说明可能与本页有差异。
 
-**阿卡姆恐怖 LCG 自定义制卡工具**
+![深色工作区中并排预览调查员正反面，下方编辑基础信息](docs/screenshots/studio-workspace.jpg)
 
-一款专为《阿卡姆恐怖：卡牌版》设计的可视化制卡工具，让您轻松创建、编辑和导出自定义卡牌，打造属于自己的恐怖冒险故事。
+[快速启动](#启动本分支) · [制作第一张卡](#制作第一张卡) · [多语言对照](#给同一张卡添加译文) · [内容包与导出](#编排和导出内容包) · [文档与版权](#文档与版权)
 
----
+## 启动本分支
 
-## ✨ 核心特性
+### Linux 与 Docker Compose
 
-### 📝 可视化卡牌编辑器
+仓库包含构建好的前端。首次运行需要联网构建镜像。
 
-- **20+ 种卡牌类型支持**：调查员、技能、支援、事件、弱点、地点、密谋、剧本、敌人等
-- **所见即所得编辑**：实时预览卡牌效果，直观调整设计
-- **智能表单系统**：根据卡牌类型自动显示相关字段，简化编辑流程
-
-### 🌐 双语支持
-
-- [第二季基础游戏重制、扫描图校准与默认排版对照](docs/core-2026-reconstruction.md)
-
-- **界面语言**：中文/英文界面随意切换
-- **字体系统**：自动适配中英文字体，支持混排
-- **富文本渲染**：支持 HTML 风格标签（粗体、斜体、图标、换行等）
-
-### 🎨 高级排版控制
-
-- **插画变换编辑**：精确调整图片的缩放、裁剪、旋转、位移和翻转
-- **文字边界编辑**：自定义文本区域位置和大小，实现复杂排版
-- **模板系统**：305+ 精美卡牌模板，覆盖全系列卡牌类型
-
-### 📦 内容包管理
-
-- **项目组织**：基于工作区的文件管理，支持大型项目
-- **遭遇组系统**：轻松管理剧本/战役中的卡组结构
-- **批量操作**：支持内容包级别的批量导出和编号
-
-### 🎲 多格式导出
-
-- **图片导出**：PNG/JPG 格式，支持自定义 DPI 和出血
-- **PDF 导出**：适合打印的拼版 PDF，支持 A4/Letter 等规格
-- **TTS 导出**：一键生成 Tabletop Simulator 脚本和对象
-- **ArkhamDB 导出**：导出为 ArkhamDB 格式，方便分享
-
-### 🚀 专业功能
-
-- **AI 出血处理**：使用 LaMa 或镜像算法自动生成出血区域
-- **GitHub 图床**：集成图床功能，快速分享卡牌图片
-- **牌组构建器**：支持复杂的 DeckOption 系统，构建可选牌组
-- **升级卡系统**：调查员升级卡与 Power Word 脚本支持
-
----
-
-## 📥 安装与启动
-
-### Windows 系统
-
-1. **下载应用**
-   访问 [GitHub Releases](https://github.com/xziying44/arkham-homebrew/releases) 页面，下载最新版本的 `arkham-homebrew-windows-x64.zip`
-2. **解压文件**
-   将 ZIP 文件解压到任意目录（建议路径不包含中文）
-3. **运行程序**
-   双击 `Arkham Card Maker.exe` 启动应用
-
-**目录结构说明（Windows 发行版示例）**：
-
-```text
-Arkham Card Maker/
-├── Arkham Card Maker.exe   # 主程序（双击启动）
-├── _internal/              # 运行时依赖与资源
-│   ├── fonts/              # 字体资源
-│   ├── images/             # 模板与美术资源
-│   ├── templates/          # TTS 脚本等模板
-│   └── ...                 # 其他内部依赖
-├── logs/                   # 运行日志
-├── global_config.json      # 全局配置
-└── recent_directories.json # 最近使用的工作区记录
-```
-
-### macOS 系统
-
-1. **下载应用**
-   访问 [GitHub Releases](https://github.com/xziying44/arkham-homebrew/releases) 页面，根据您的 Mac 芯片类型下载：
-
-   - **Apple Silicon（M1/M2/M3）**：下载 `Arkham-Card-Maker-macOS-arm64.dmg`
-   - **Intel 芯片**：下载 `Arkham-Card-Maker-macOS-x86_64.dmg`
-2. **安装应用**
-
-   - 双击 `.dmg` 文件打开安装器
-   - 将 "Arkham Card Maker" 拖入 "Applications" 文件夹
-3. **首次运行**
-
-   - 打开 "应用程序" 文件夹，找到 "Arkham Card Maker"
-   - 右键点击，选择 "打开"（首次需要授权运行未签名应用）
-   - 在弹出的安全提示中点击 "打开"
-
----
-
-## 🐳 Docker Compose（Linux 本地部署）
-
-适合在 Linux 上以服务方式运行，无需在本机安装 Python/Node 依赖。
-
-```bash
-# 1) 准备持久化目录：workspace 为卡牌工作区，data 保存配置与日志
+```sh
+git clone --branch feature/card-studio --single-branch https://github.com/zihunyeyu/arkham-homebrew-fork.git
+cd arkham-homebrew-fork
 mkdir -p workspace data
-
-# 2) 构建并启动（首次构建需下载依赖）
 docker compose up -d --build
-
-# 3) 浏览器打开
-#    http://127.0.0.1:5000
 ```
 
-启动时容器会自动打开 `/workspace`，在首页“最近项目”中点击 `workspace` 即可进入编辑器（容器内没有桌面环境，无法弹出系统目录选择框）。
+打开 [本机制卡器](http://127.0.0.1:5000)，在「最近项目」中选择 **workspace**。容器内无法弹出宿主机的文件夹窗口。如果已有卡牌，启动前在仓库根目录的 `.env` 里设置 `ARKHAM_WORKSPACE_DIR=/你的卡牌目录`，再运行上面的 Compose 命令。
 
-常用参数：
+| 需要做什么 | 操作 |
+| --- | --- |
+| 备份或迁移 | 复制整个卡牌目录，包含隐藏文件。默认目录为 `workspace/`。另行保管 `data/` 中的配置和密钥 |
+| 检查启动状态 | `docker compose ps` 或 `docker compose logs -f app` |
+| 更新本分支 | 保存正在编辑的卡牌，在干净的分支上执行 `git pull --ff-only`，再执行 `docker compose up -d --build` |
+| 停止服务 | `docker compose down` |
 
-| 需求             | 命令/变量                                                     |
-| ---------------- | ------------------------------------------------------------- |
-| 使用已有卡牌目录 | `ARKHAM_WORKSPACE_DIR=/home/you/cards docker compose up -d` |
-| 允许局域网访问   | `ARKHAM_BIND=0.0.0.0 docker compose up -d`                  |
-| 查看日志         | `docker compose logs -f app`                                |
-| 停止服务         | `docker compose down`                                       |
-| 数据持久化       | `./data`（配置/日志）与 `./workspace`（卡牌）             |
+默认使用主机网络，仅监听 `127.0.0.1:5000`。在可信局域网内可以设置 `ARKHAM_BIND=0.0.0.0`。服务可读写工作区，请勿直接暴露到公网。使用 Python 启动、修改 Vue 前端或在云端开发时，参阅[开发与私有端口转发](CLOUD.md)。
 
-说明：当前 compose 使用 `network_mode: host`（本机 Docker bridge 的 veth 受限）；若你的 Docker 网络正常，可改为 `ports: ["5000:5000"]` 并移除 host 网络配置。
+<details>
+<summary>Windows 和 macOS 用户下载上游桌面版</summary>
 
----
+从[原作者的 Releases](https://github.com/xziying44/arkham-homebrew/releases) 下载与系统对应的文件，具体文件名以发行页为准。
 
-### Tabletop Simulator 收藏目录
+- Windows x64 用户可解压 `arkham-homebrew-windows-x64.zip`，保留同目录下的 `_internal` 资源，双击 `Arkham Card Maker.exe`。遇到路径问题可尝试纯英文目录。
+- macOS 用户按 Apple Silicon 或 Intel 选择 arm64 或 x86_64 的 DMG，打开后把应用拖入「应用程序」。首次打开未签名应用前请确认下载来源。
+- 桌面版可以从首页选择已有卡牌文件夹，也可以用空文件夹开始新项目。
 
-桌面版会查找系统文档目录或本机已有的 TTS 收藏目录。若使用自定义路径，可将环境变量 `ARKHAM_TTS_SAVED_OBJECTS` 指向 `Saved Objects` 目录，导出文件写入其下的「阿卡姆姬制作」。Docker 用户可将宿主机的收藏目录以可写方式挂载到容器并将该变量设为容器内对应路径。未挂载时，内容包仍会在工作区内导出 JSON。
+</details>
 
-选择 Steam 模式时，制卡器提供本地图片链接。保持服务运行，载入物品后在 TTS 的 Steam 云存储管理中上传资源，完成后重新保存物品。跨设备分享前请确认图片地址已替换为 Steam 云链接。
+## 制作第一张卡
 
-## 🚀 快速入门
+1. 在左侧文件资源管理器点 **＋ → 从模板创建**。选择第一季或第二季，再选卡型、职阶，填写卡名并点击「创建并编辑」。也可以直接新建空白卡牌。
+2. 在 **基础信息** 填写特性、费用、等级或调查员属性。投入图标可以像文字一样插入、移动光标和删除。选中预览上方的正面或反面即可切换编辑对象。
+3. 在 **文本内容** 切换效果、风味或构筑文本。点击「图标」浏览符号，输入 `/et` 查找古神图标。要保留斜杠，输入 `/` 后按空格退出菜单。用「高级文本布局」调整文字边界。
+4. 在 **插画与素材** 设置裁剪、缩放、位置和旋转。预览区可以切换左右或上下布局。上下布局中，正面在左，背面在右。
+5. 按 **Ctrl+S** 保存 `.card`。要给下一张卡复用设置，选「保存为模板」，之后可在「我的模板」中编辑或另存副本。
 
-### 第一步：选择工作区
+![卡牌模板库中选择第二季事件卡的职阶、编辑模板或创建卡牌](docs/screenshots/studio-templates.jpg)
 
-首次启动后，您需要选择或创建一个工作区目录用于存储卡牌文件：
+### 三个常用的制卡细节
 
-1. 点击 **"选择工作目录"** 按钮
-2. 选择一个空目录或新建文件夹（建议为每个项目创建独立目录）
-3. 应用会自动加载工作区文件树
+- **梦境费用**　在事件或支援卡的「基础信息 → 卡牌费用」里选择「梦境」。等级点保留，正文开头的「梦境 2。」需要自行填写。导出值为 `cost: -5`。
+- **调查员牌库规则**　将 `cards.json` 放在工作区根目录，打开「牌库规则 → 可选卡牌」。程序也会查找配置目录下的同名文件，Docker 对应 `data/cards.json`。可以检查排除项并按编号跳转到 arkham.build。试算结果仍需结合数量限制、签名卡和禁忌表核对。
+- **图标与术语**　闪电图标表示免费触发，「快速」在关键词菜单中。原有卡牌的内部字段和图标标签仍可使用。卡牌标签、备注与脚本集中在 **TTS** 页。
 
-### 第二步：创建第一张卡牌
+## 给同一张卡添加译文
 
-1. **新建卡牌文件**
-   在左侧文件树中右键点击目录，选择 **"新建文件"**，输入文件名（如 `my-card.card`）
-2. **选择卡牌类型**
-   在编辑面板中，从 **"卡牌类型"** 下拉菜单选择类型（如"技能"、"支援"等）
-3. **填写卡牌信息**
-   根据表单提示填写卡牌字段：
+首页或设置里的**界面语言**用于切换菜单和提示。编辑器顶部的**多语言**用于翻译当前卡牌。两者独立，切换界面不会改写原稿。
 
-   - **基础信息**：卡牌名称、副标题、特质等
-   - **数值属性**：费用、技能图标、生命/理智等
-   - **文本内容**：卡牌描述、规则文本、引用文字等
-   - **插画设置**：上传或选择插画图片
-4. **实时预览**
-   右侧预览面板会实时显示卡牌效果，调整满意后点击 **"保存"**
+选择目标语言后，对照原文填写卡名、特性、卡牌效果和风味文本。数值与插画共用，留空的字段沿用原文。「下一处待译」能定位遗漏的字段。下面是同一张调查员卡的英文预览。
 
-### 梦境费用
+![浅色工作区中对照中文原稿填写英文译文，左侧显示英文卡面](docs/screenshots/studio-translate.jpg)
 
-在事件卡或支援卡的「数值属性 → 卡牌费用」转盘中选「梦境」，左上角会显示银灰色球体并保留等级点。梦境值写在正文开头，例如「梦境 2。」或「Dreaming 2.」。切换费用不改写正文。卡牌与 arkham.build 数据都用 `cost: -5` 表示梦境。
+如果手头只有其他语言的卡图，从 **＋ → 从其他语言卡图导入** 开始。识别后先核对匹配的卡牌、插画和文字，再保存为可编辑的原稿。OCR、图像修复与翻译各自有独立的依赖。手工编辑无需 API 密钥。
 
-### 调查员的可选卡牌
+使用 AI 翻译前请查看[导入流程、模型配置、提示词和用量控制](docs/工作区卡图导入与AI翻译.md)。启用外部翻译服务时，待译文本会发往所选服务。密钥保存在本机配置目录中，请勿提交或随工作区分享。
 
-在调查员编辑器中打开「牌库选项 → 可选卡牌」。程序优先读取工作区根目录的 `cards.json`，其次读取本机配置目录的同名文件（Docker 部署为 `data/cards.json`）。也可以临时导入文件，点击「重新读取」恢复默认来源。支持卡牌数组、`cards`、`data.cards` 和 `data.all_card`。卡表需包含编号、名称、卡牌类型和等级，例如 `code`、`name`、`type_code`、`xp`。
+## 编排和导出内容包
 
-列表按从上到下首次命中的规则归类。点击排除条件可检查被排除的卡牌。选择分支前显示各分支的并集。展开卡牌可查看原文，并通过编号打开 arkham.build。试算支持常用 BuildQL 比较、正则和逻辑组合，完整牌组仍需核对数量上下限、签名卡和禁忌表。
+在 **内容包管理** 新建一个包，设置唯一的 `slug`，在「卡牌管理」添加卡牌。进入 **包内编排**，设置起始编号、份数、遭遇组和底部图标。点击「组合排序」预览结果，再应用排序并保存编排。编排写入当前内容包，同一张原稿可以在不同包中使用不同编号。
 
-职阶、技能和混乱标记的中文显示名依据《阿卡姆魔典》1.0 第 47 页。旧卡牌的内部字段和图标标签仍可使用。「快速」位于关键词菜单，闪电图标表示免费触发。卡牌标签位于「TTS 选项」内。
+![组合排序与编号，左侧设置职阶、卡牌类型和等级的顺序，右侧预览编号](docs/screenshots/studio-packages.jpg)
 
-### 遭遇组和底部图标
+调查员和关联的签名卡优先。其他玩家卡可以按职阶、卡型、等级或文件创建时间组合排序。职阶排序将多职阶放在最后，卡型排序依次为支援、事件、技能和其他卡牌。
 
-在「插画与素材 → 遭遇组」或「卡牌信息 → 底部图标」打开 **图标设置**，选择已有 PNG、SVG 或导入新的 SVG。拖动图标或填写水平、垂直偏移，调整缩放后点击「保存并使用」。图标设置立即生效。更改卡牌引用后仍需保存卡牌，更改工作区默认底标后需保存设置。
+| 用途 | 入口和结果 |
+| --- | --- |
+| 单卡分享 | 编辑器底部「导出图片」可选 PNG 或 JPG，并设置尺寸与出血。需要水印时可选择 FFG 或自定义 SVG |
+| 打印 | 内容包的「PNP导出」按纸张规格拼版生成 PDF |
+| Tabletop Simulator | 「线上导出」生成 TTS 物品 JSON。联机前先确认图片可以从其他设备访问 |
+| ArkhamDB | 导出独立的 `<名称>_arkhamdb.json` |
+| arkham.build | 生成 `ContentPackage/<名称>_arkhambuild.json`，配图写入 `avif_cards/<slug>/`。后续导出复用未变更的记录和卡图，详见[编号、增量导出与导入](docs/arkhambuild-workflow.md) |
+
+### 让其他玩家在 TTS 中看到卡图
+
+选择 Steam 模式后，保持制卡器运行，先在 TTS 中载入物品，再通过 Steam 云存储管理上传资源，最后**重新保存物品**。分享前检查图片地址是否已替换为 Steam 云链接。其他玩家无法访问你电脑上的 localhost。
+
+桌面版会查找系统文档或已有的 TTS 收藏目录。自定义目录可用 `ARKHAM_TTS_SAVED_OBJECTS` 指向 `Saved Objects`，物品写入其下的「阿卡姆姬制作」。使用 Docker 时需另外挂载可写目录，并在容器环境中设置对应路径。没有挂载时仍可从工作区取得 JSON。
+
+<details>
+<summary>SVG 图标、迁移和牌库数据格式</summary>
 
 - 遭遇组文件存放在工作区设置指定的目录，底部图标存放在工作区根目录。导入支持 2 MB 以内的 UTF-8 纯矢量 SVG，请先将文字转为路径并移除脚本、滤镜及嵌入图片。
 - 缩放和偏移按工作区相对路径记录在 `.icon-layouts.json`。偏移相对于各卡型的默认图标槽，向右、向下为正值。同一文件在所有卡牌中共享设置，改名或移动后需重新设置。迁移工作区时请一并复制此隐藏文件。
 - 同一遭遇组目录中，已有同名 PNG 优先。导入时不会覆盖其他图标。图标调整后再次增量导出，会更新引用它的卡图。
 
-### 第三步：高级编辑（可选）
+也可以临时导入文件，点击「重新读取」恢复默认来源。支持卡牌数组、`cards`、`data.cards` 和 `data.all_card`。卡表需包含编号、名称、卡牌类型和等级，例如 `code`、`name`、`type_code`、`xp`。
 
-如果需要更精细的排版控制：
+</details>
 
-- **插画布局编辑**：点击 **"插画布局"** 标签页，调整图片的缩放、裁剪、旋转等参数
-- **文字边界编辑**：点击 **"文字边界"** 标签页，自定义文本区域的位置和大小
+## 文档与版权
 
-### 第四步：导出卡牌
+- [中文用户手册](docs/user-guide-zh.md) · [English guide](docs/user-guide-en.md) · [日语字体与术语](docs/card-languages-ja.md)
+- [第二季模板校准记录](docs/core-2026-reconstruction.md) · [小卡与遭遇组](docs/encounter-mini.md) · [更新日志](CHANGELOG.md)
+- [原项目](https://github.com/xziying44/arkham-homebrew) · [上游发行记录](https://github.com/xziying44/arkham-homebrew/releases) · [上游问题反馈](https://github.com/xziying44/arkham-homebrew/issues)
 
-完成编辑后，您可以导出为多种格式：
+遇到本分支独有的问题，请在[这个 fork](https://github.com/zihunyeyu/arkham-homebrew-fork) 提交修复或附上复现步骤。请注明分支、运行方式、卡型和语言，移除配置、密钥和私人工作区路径。确认在原版也能复现后，可向上游反馈。
 
-1. **单卡导出**
+**原作者 小小银同学（[xziying44](https://github.com/xziying44)）**
 
-   - 点击卡牌编辑器右上角的 **"导出"** 按钮
-   - 选择格式（PNG/JPG）、规格（标准/Poker/Tarot 等）和出血选项
-   - 点击确认，图片将保存到工作区对应目录
-2. **批量导出**
+Copyright (c) 2025 小小银同学
 
-   - 切换到 **"TTS 导出"** 页面
-   - 选择内容包或遭遇组
-   - 点击 **"导出 TTS"** 或 **"导出 PNP PDF"**，批量生成所有卡牌
+感谢原作者及所有贡献者。项目代码沿用 [MIT License](LICENSE)，分发时请保留原版权声明和许可全文。此 fork 为社区项目，与 Fantasy Flight Games 无隶属关系。
 
----
-
-## 📖 更多资源
-
-- **用户指南**：[完整用户手册](docs/user-guide-zh.md)（详细功能说明与高级用法）
-- **arkham.build / ArkhamHorror 工作流**：[自定义卡牌端到端工作流](docs/arkhambuild-workflow.md)（卡牌 code 约定与导出/导入步骤）
-- **GitHub 仓库**：[https://github.com/xziying44/arkham-homebrew](https://github.com/xziying44/arkham-homebrew)
-- **问题反馈**：[提交 Issue](https://github.com/xziying44/arkham-homebrew/issues)
-- **更新日志**：[查看 Releases](https://github.com/xziying44/arkham-homebrew/releases)
-
----
-
-## 🤝 贡献与反馈
-
-如果您在使用过程中遇到问题或有改进建议，欢迎通过以下方式参与：
-
-- 在 GitHub 提交 [Issue](https://github.com/xziying44/arkham-homebrew/issues)
-- 发送邮件至项目维护者
-- 参与讨论和功能建议
-
----
-
-## 📄 许可证
-
-本项目采用 MIT 许可证开源。详见 [LICENSE](LICENSE) 文件。
-
----
-
-**感谢您使用阿卡姆印牌姬！祝您创作愉快！** 🎉
-
-- [从外语卡图导入、设置本地模型或云端 API 并翻译卡牌](docs/工作区卡图导入与AI翻译.md)
+《诡镇奇谈：卡牌版》的作品、插画与标志归相应权利人所有。截图中的「潮汐档案」为虚构示例，插画取自项目已有的 [Fantasy Flight Games 素材](https://www.fantasyflightgames.com/productline/arkham-horror-the-card-game/)。包标与遭遇组图标包含社区整理的矢量素材，来源见[资源声明](arkham-app/public/official-icons/NOTICE.txt)及[随附许可](arkham-app/public/official-icons/LICENSE.txt)。字体另见 [Noto CJK 字体许可](fonts/NotoCJK-OFL.txt)。
