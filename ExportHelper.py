@@ -2,7 +2,7 @@ import enum
 import json
 import math
 import time
-from typing import Dict, Any, Tuple, TypeVar, Type, Union, TYPE_CHECKING
+from typing import Dict, Any, Tuple, TypeVar, Type, Union, Optional, TYPE_CHECKING
 
 import numpy as np
 from PIL import Image, ImageFont, ImageDraw, ImageEnhance, ImageColor
@@ -305,8 +305,8 @@ class ExportHelper:
 
     def _bleeding(self, card_json: dict, card_map: Image.Image) -> Image:
         # 判断为拉伸并计算最终像素尺寸
-        # 对于调查员小卡，固定物理尺寸为 41x63mm（不受用户规格影响）
-        if card_json.get('type', '') == '调查员小卡':
+        # 两类小卡沿用小卡印刷尺寸。
+        if card_json.get('type', '') in ('调查员小卡', '遭遇小卡'):
             bleed_mm_val = self.bleed.value
             total_w_mm = 41.0 + 2 * bleed_mm_val
             total_h_mm = 63.0 + 2 * bleed_mm_val
@@ -404,17 +404,32 @@ class ExportHelper:
                 sanitized.append(cfg)
         return sanitized
 
-    def _draw_text_layer(self, card_map: Image.Image, text_layer: list[dict[str, any]]) -> Image.Image:
+    def _draw_text_layer(
+            self,
+            card_map: Image.Image,
+            text_layer: list[dict[str, any]],
+            return_vector_text: bool = False,
+            svg_icons: Optional[list[dict[str, Any]]] = None
+    ):
         """
         绘制文字层
         :param card_map: 卡片图像
         :param text_layer: 文字层元数据列表
+        :param return_vector_text: 为 True 时，将可矢量化的 TrueType 文本分离输出给 PDF 矢量层，
+            仅把图片项/OTF/复杂特效光栅化到底图，返回 (card_map, vector_payload)
         """
         # 注意：DPI 目标尺寸的缩放在本方法内进行。即使没有文字层（如玩家卡背/遭遇
         # 卡背等纯图片卡），也必须执行缩放，否则卡背会停留在默认 300 DPI 尺寸，
         # 在 DPI>300 时无法跟随正面尺寸。因此这里仅将空值归一化为列表，不再提前返回。
         if not text_layer:
             text_layer = []
+
+        vector_source_items = []
+        if return_vector_text:
+            from bin.pdf_vector_text import split_vector_and_raster_items
+            font_manager = getattr(getattr(self.workspace_manager, 'creator', None), 'font_manager', None)
+            vector_source_items, text_layer = split_vector_and_raster_items(text_layer, font_manager)
+
         # 计算DPI缩放比例
         dpi_scale_factor = self.dpi / 300.0
         # 计算出血偏移量
@@ -431,6 +446,7 @@ class ExportHelper:
         else:
             card_map = card_map.resize((target_width, target_height), Image.Resampling.LANCZOS)
 
+        pre_w, pre_h = card_map.size
         if self._is_horizontal(card_map):
             bleed_offset_x = bleed_offset[1]
             bleed_offset_y = bleed_offset[0]
@@ -442,6 +458,20 @@ class ExportHelper:
         enhanced_text_items = []  # [(position, text, font, fill, opacity, effects), ...]
         fast_text_items = []  # 无特效的快速路径 [(x, y, text, font, fill, border_width, border_color), ...]
         image_items = []  # 图片项 [(x, y, image), ...]
+
+        # 高 DPI 位图导出（非 PDF 矢量模式）时，直接按目标 DPI 像素尺寸从 SVG 矢量一次光栅化
+        if svg_icons and not return_vector_text:
+            from bin.card_icons import render_svg_image
+            for icon in svg_icons:
+                svg_source = icon.get('svg_source')
+                if not svg_source:
+                    continue
+                ix = icon.get('x', 0) * dpi_scale_factor + bleed_offset_x
+                iy = icon.get('y', 0) * dpi_scale_factor + bleed_offset_y
+                iw = max(1, int(round(icon.get('width', 27) * dpi_scale_factor)))
+                ih = max(1, int(round(icon.get('height', 27) * dpi_scale_factor)))
+                hi_icon = render_svg_image(svg_source, iw, ih, invert=bool(icon.get('invert', False)))
+                image_items.append((int(round(ix)), int(round(iy)), hi_icon))
 
         for text_info in text_layer:
             try:
@@ -548,7 +578,82 @@ class ExportHelper:
                 card_map = card_map.resize((self.pixel_height, self.pixel_width), Image.Resampling.LANCZOS)
             else:
                 card_map = card_map.resize((self.pixel_width, self.pixel_height), Image.Resampling.LANCZOS)
-        return card_map
+
+        if not return_vector_text:
+            return card_map
+
+        final_w, final_h = card_map.size
+        scale_x = final_w / float(pre_w) if pre_w else 1.0
+        scale_y = final_h / float(pre_h) if pre_h else 1.0
+        horiz_scale_pct = (scale_x / scale_y) * 100.0 if scale_y else 100.0
+
+        vector_items = []
+        for text_info in vector_source_items:
+            try:
+                text = text_info.get('text', '')
+                if not text:
+                    continue
+                font_name = text_info.get('font', 'default')
+                font_size = max(1, int(text_info.get('font_size', 12) * dpi_scale_factor))
+                pil_font = self._load_font(font_name, font_size)
+                try:
+                    ascent = float(pil_font.getmetrics()[0])
+                except Exception:
+                    ascent = font_size * 0.8
+
+                x = (text_info.get('x', 0) + text_info.get('offset_x', 0)) * dpi_scale_factor + bleed_offset_x
+                y = (text_info.get('y', 0) + text_info.get('offset_y', 0)) * dpi_scale_factor + bleed_offset_y
+                y_baseline = y + ascent
+
+                opacity_value = text_info.get('opacity', 100)
+                try:
+                    opacity = max(0, min(100, int(opacity_value))) / 100.0
+                except (ValueError, TypeError):
+                    opacity = 1.0
+
+                border_width = int(text_info.get('border_width', 0) * dpi_scale_factor)
+                vector_items.append({
+                    'text': text,
+                    'pdf_font': text_info.get('_pdf_font'),
+                    'font_path': text_info.get('_font_path'),
+                    'x_px': x * scale_x,
+                    'y_baseline_px': y_baseline * scale_y,
+                    'font_size_px': font_size * scale_y,
+                    'horiz_scale_pct': horiz_scale_pct,
+                    'rgb': self._normalize_color(text_info.get('color', '#000000')),
+                    'opacity': opacity,
+                    'border_width_px': border_width * scale_y,
+                    'border_rgb': self._normalize_color(text_info.get('border_color', '#FFFFFF')),
+                })
+            except Exception as e:
+                print(f"警告：准备矢量文字时发生错误 - 文字: '{text_info.get('text', 'N/A')}', 错误: {e}")
+                continue
+
+        vector_svg_icons = []
+        for icon in (svg_icons or []):
+            svg_source = icon.get('svg_source')
+            if not svg_source:
+                continue
+            ix = icon.get('x', 0) * dpi_scale_factor + bleed_offset_x
+            iy = icon.get('y', 0) * dpi_scale_factor + bleed_offset_y
+            iw = icon.get('width', 27) * dpi_scale_factor
+            ih = icon.get('height', 27) * dpi_scale_factor
+            vector_svg_icons.append({
+                'kind': icon.get('kind', 'footer'),
+                'svg_source': svg_source,
+                'x_px': ix * scale_x,
+                'y_px': iy * scale_y,
+                'width_px': iw * scale_x,
+                'height_px': ih * scale_y,
+                'invert': bool(icon.get('invert', False)),
+            })
+
+        return card_map, {
+            'width_px': final_w,
+            'height_px': final_h,
+            'items': vector_items,
+            'svg_icons': vector_svg_icons,
+        }
 
     def _clear_font_cache(self):
         """清除字体缓存"""
@@ -590,43 +695,57 @@ class ExportHelper:
 
         return image
 
-    def export_card(self, card_path: str):
+    def export_card(self, card_path: str, card_data=None, return_vector_text: bool = False):
         """导出"""
-        card_json = self.workspace_manager.get_file_content(card_path)
+        card_json = card_data
         if card_json is None:
-            raise ValueError("无效的卡路径")
-        card_json = json.loads(card_json)
+            card_json = json.loads(self.workspace_manager.get_file_content(card_path))
         card_json = self.workspace_manager.creator._preprocessing_json(card_json)
         card_layer = self.workspace_manager.generate_card_image(card_json, False)
-        card_map = self.workspace_manager.generate_card_image(card_json, True)
+        card_map = self.workspace_manager.generate_card_image(card_json, True, skip_svg_icons=True)
         card_map_image = self._bleeding(card_json, card_map.image)
-        # 绘制文字层
+        # 绘制文字层与高清/矢量 SVG 图标
         text_layer = card_layer.get_text_layer_metadata()
-        card_map_image = self._draw_text_layer(card_map_image, text_layer)
+        card_svg_icons = getattr(card_layer, 'vector_svg_icons', None)
+        vector_payload = None
+        if return_vector_text:
+            card_map_image, vector_payload = self._draw_text_layer(
+                card_map_image, text_layer, return_vector_text=True, svg_icons=card_svg_icons
+            )
+        else:
+            card_map_image = self._draw_text_layer(card_map_image, text_layer, svg_icons=card_svg_icons)
         card_map_image = self._apply_image_adjustments(
             card_map_image,
             saturation=self.saturation,
             brightness=self.brightness,
             gamma=self.gamma
         )
+        if return_vector_text:
+            return {'image': card_map_image, 'vector_text': vector_payload}
         return card_map_image
 
     # 在ExportHelper类中添加以下方法
 
-    def export_double_sided_card(self, card_path: str) -> Dict[str, Image.Image]:
+    def export_double_sided_card(
+            self,
+            card_path: str,
+            card_data=None,
+            return_vector_text: bool = False
+    ) -> Dict[str, Any]:
         """
         导出双面卡牌
 
         Args:
             card_path: 卡牌文件路径
+            card_data: 可选的预加载卡牌JSON
+            return_vector_text: 是否返回矢量文字元数据（供PDF矢量文字渲染）
 
         Returns:
-            dict: 包含'front'和'back'键的字典，值为PIL.Image对象
+            dict: 包含'front'和'back'键的字典（return_vector_text=True时另含'front_vector_text'和'back_vector_text'）
         """
-        card_json = self.workspace_manager.get_file_content(card_path)
+        card_json = card_data
         if card_json is None:
-            raise ValueError("无效的卡路径")
-        card_json = json.loads(card_json)
+            card_json = json.loads(self.workspace_manager.get_file_content(card_path))
 
         # 检查版本号判断是否为双面卡牌
         version = card_json.get('version', '')
@@ -640,12 +759,19 @@ class ExportHelper:
         # 处理正面
         print("正在处理正面卡牌...")
         front_layer = self.workspace_manager.generate_card_image(card_json, False)
-        front_map = self.workspace_manager.generate_card_image(card_json, True)
+        front_map = self.workspace_manager.generate_card_image(card_json, True, skip_svg_icons=True)
         front_map_image = self._bleeding(card_json, front_map.image)
 
-        # 绘制正面文字层
+        # 绘制正面文字层与高清/矢量 SVG 图标
         front_text_layer = front_layer.get_text_layer_metadata()
-        front_map_image = self._draw_text_layer(front_map_image, front_text_layer)
+        front_svg_icons = getattr(front_layer, 'vector_svg_icons', None)
+        if return_vector_text:
+            front_map_image, front_vec = self._draw_text_layer(
+                front_map_image, front_text_layer, return_vector_text=True, svg_icons=front_svg_icons
+            )
+            result['front_vector_text'] = front_vec
+        else:
+            front_map_image = self._draw_text_layer(front_map_image, front_text_layer, svg_icons=front_svg_icons)
         front_map_image = self._apply_image_adjustments(
             front_map_image,
             saturation=self.saturation,
@@ -689,12 +815,19 @@ class ExportHelper:
                 pass
 
             back_layer = self.workspace_manager.generate_card_image(back_json, False)
-            back_map = self.workspace_manager.generate_card_image(back_json, True)
+            back_map = self.workspace_manager.generate_card_image(back_json, True, skip_svg_icons=True)
             back_map_image = self._bleeding(back_json, back_map.image)
 
-            # 绘制背面文字层
+            # 绘制背面文字层与高清/矢量 SVG 图标
             back_text_layer = back_layer.get_text_layer_metadata()
-            back_map_image = self._draw_text_layer(back_map_image, back_text_layer)
+            back_svg_icons = getattr(back_layer, 'vector_svg_icons', None)
+            if return_vector_text:
+                back_map_image, back_vec = self._draw_text_layer(
+                    back_map_image, back_text_layer, return_vector_text=True, svg_icons=back_svg_icons
+                )
+                result['back_vector_text'] = back_vec
+            else:
+                back_map_image = self._draw_text_layer(back_map_image, back_text_layer, svg_icons=back_svg_icons)
             back_map_image = self._apply_image_adjustments(
                 back_map_image,
                 saturation=self.saturation,
@@ -705,33 +838,55 @@ class ExportHelper:
         else:
             print("警告：双面卡牌缺少背面数据")
             result['back'] = None
+            if return_vector_text:
+                result['back_vector_text'] = None
 
         return result
 
-    def export_card_auto(self, card_path: str) -> Union[Image.Image, Dict[str, Image.Image]]:
+    def _has_custom_back(self, card_json: Dict[str, Any]) -> bool:
+        """判断卡牌是否包含非默认静态卡背的自定义背面"""
+        from bin.incremental_export import DEFAULT_BACK_TYPES
+        back = card_json.get('back')
+        if not isinstance(back, dict):
+            return False
+        back_type = str(back.get('type') or '').strip()
+        return bool(back_type and back_type not in DEFAULT_BACK_TYPES)
+
+    def export_card_auto(
+            self,
+            card_path: str,
+            card_data=None,
+            skip_default_back: bool = False,
+            return_vector_text: bool = False
+    ) -> Union[Image.Image, Dict[str, Any]]:
         """
         自动判断并导出卡牌（单面或双面）
 
         Args:
             card_path: 卡牌文件路径
+            card_data: 可选的预加载卡牌JSON数据
+            skip_default_back: 是否跳过默认静态卡背（玩家卡背/遭遇卡背/定制卡背/敌库卡背）或空背面
+            return_vector_text: 是否分离矢量文字层（供PDF矢量文字渲染）
 
         Returns:
-            单面卡牌返回Image对象，双面卡牌返回包含'front'和'back'的字典
+            单面卡牌（或跳过默认卡背时）返回Image对象（或矢量模式字典），否则返回包含'front'和'back'的字典
         """
-        card_json = self.workspace_manager.get_file_content(card_path)
+        card_json = card_data
         if card_json is None:
-            raise ValueError("无效的卡路径")
-        card_json = json.loads(card_json)
+            card_json = json.loads(self.workspace_manager.get_file_content(card_path))
 
         # 检查版本号判断是否为双面卡牌
         version = card_json.get('version', '')
 
         if version == '2.0':
+            if skip_default_back and not self._has_custom_back(card_json):
+                print("检测到默认卡背或空背面，跳过背面导出，仅导出正面")
+                return self.export_card(card_path, card_json, return_vector_text=return_vector_text)
             print("检测到双面卡牌，使用双面导出模式")
-            return self.export_double_sided_card(card_path)
+            return self.export_double_sided_card(card_path, card_json, return_vector_text=return_vector_text)
         else:
             print("检测到单面卡牌，使用单面导出模式")
-            return self.export_card(card_path)
+            return self.export_card(card_path, card_json, return_vector_text=return_vector_text)
 
 
 if __name__ == "__main__":

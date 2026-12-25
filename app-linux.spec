@@ -1,10 +1,4 @@
 # -*- mode: python ; coding: utf-8 -*-
-import sys
-
-sys.path.insert(0, SPECPATH)
-from build_frontend import prepare_frontend
-
-prepare_frontend()
 
 a = Analysis(
     ['app.py'],

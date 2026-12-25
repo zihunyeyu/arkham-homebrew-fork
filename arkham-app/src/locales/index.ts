@@ -1,30 +1,50 @@
 import { createI18n } from 'vue-i18n'
 import zh from './zh'
 import en from './en'
+import traditional from './zh-CHT.json'
+import ja from './ja.json'
+import ru from './ru.json'
+import pl from './pl.json'
+
+// UI preferences never change the language or internal values of a .card file.
+export const interfaceLanguages = [
+  { key: 'zh', label: '简体中文', lang: 'zh-Hans' },
+  { key: 'zh-CHT', label: '繁體中文', lang: 'zh-Hant' },
+  { key: 'en', label: 'English', lang: 'en' },
+  { key: 'ja', label: '日本語', lang: 'ja' },
+  { key: 'ru', label: 'Русский', lang: 'ru' },
+  { key: 'pl', label: 'Polski', lang: 'pl' },
+]
 
 const messages = {
-  zh,
-  en
+  zh, en, 'zh-CHT': traditional.messages, ja: ja.messages, ru: ru.messages, pl: pl.messages,
+}
+const inline: Record<string, Record<string, string>> = {
+  'zh-CHT': traditional.inline, ja: ja.inline, ru: ru.inline, pl: pl.inline,
 }
 
-// 默认使用中文，语言设置由后端配置管理
 const i18n = createI18n({
-  legacy: false, // 使用 Composition API 模式
+  legacy: false,
   locale: 'zh',
-  fallbackLocale: 'zh',
+  fallbackLocale: 'en',
   messages,
-  globalInjection: true // 全局注入$t
+  globalInjection: true,
 })
 
 export default i18n
 
-// 导出切换语言函数
-// 注意：语言设置应通过后端配置保存，此函数仅更新运行时语言
-export const setLanguage = (locale: string) => {
-  i18n.global.locale.value = locale
+export function setLanguage(code: string) {
+  const option = interfaceLanguages.find(item => item.key === code) ?? interfaceLanguages[0]
+  i18n.global.locale.value = option.key as keyof typeof messages
+  document.documentElement.lang = option.lang
+  document.title = i18n.global.t('home.title') + ' by.小小银同学'
 }
 
-// 导出当前语言
-export const getCurrentLanguage = () => {
-  return i18n.global.locale.value
+export const getCurrentLanguage = () => i18n.global.locale.value
+
+// Legacy bilingual labels and field definitions use their Chinese string as a
+// stable lookup key. These strings can contain literal card tags and braces.
+export function uiText(zh: string, en: string) {
+  const locale = getCurrentLanguage()
+  return inline[locale]?.[zh] ?? (locale.startsWith('zh') ? zh : en)
 }

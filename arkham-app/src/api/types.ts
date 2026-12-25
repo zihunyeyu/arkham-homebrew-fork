@@ -172,11 +172,66 @@ export interface ServiceStatusData {
   workspace_path: string | null;
 }
 
+export interface TextLayoutItem {
+  idx: number;
+  text: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  font: string;
+  font_size: number;
+  region: string;
+}
+
+export interface TextLayoutBlock {
+  id: string;
+  label: string;
+  region: string;
+  text: string;
+  indices: number[];
+  bbox: [number, number, number, number];
+  region_bounds?: [number, number];
+}
+
+export interface CardTextLayout {
+  width: number;
+  height: number;
+  items: TextLayoutItem[];
+  blocks: TextLayoutBlock[];
+}
+
+export interface TextLayoutOverride {
+  id: string;
+  label?: string;
+  indices: number[];
+  dx?: number;
+  dy?: number;
+  font_size_delta?: number;
+  letter_spacing?: number;
+  line_height_delta?: number;
+  fill_width?: number;
+  wrap_width?: number;
+  align?: '' | 'left' | 'center' | 'right';
+  break_before?: number[];
+  merge_line?: boolean;
+}
+
 // 卡牌数据类型
+export type CardTranslations = Record<string, Partial<Record<'front' | 'back', Record<string, string>>>>;
+export type CardTitleFonts = Partial<Record<'zh' | 'latin' | 'digit', string>>;
+
 export interface CardData {
+  language?: string;
+  translations?: CardTranslations;
   type?: string;
   name?: string;
+  title_fonts?: CardTitleFonts;
+  layout_overrides?: TextLayoutOverride[];
   id?: string;
+  build_code?: string;      // arkham.build / ArkhamHorror 链路使用的卡牌 code（:slug:NNN）
+  signature_base?: string;
+  signature_variant?: string; // 签名卡变体：'' | '进阶' | '替换'（导出时写入 Advanced./Replacement. 标记）
   created_at?: string;
   version?: string;
   subtitle?: string;
@@ -239,6 +294,7 @@ export interface CardData {
 
 // 生成卡图请求数据类型
 export interface GenerateCardRequest {
+  card_language?: string;
   json_data: CardData;
 }
 
@@ -250,11 +306,20 @@ export interface SaveCardRequest {
 }
 
 // 增强版保存卡图请求数据类型（支持格式和质量设置）
+export type WatermarkOptions = {
+  kind: 'ffg' | 'svg';
+  svg?: string;
+  opacity: number;
+  scale?: number;
+};
+
 export interface SaveCardEnhancedRequest {
+  watermark?: WatermarkOptions;
+  card_language?: string;
   json_data: CardData;
   filename: string; // 不包含扩展名
   parent_path?: string;
-  format?: 'PNG' | 'JPG'; // 导出格式，默认JPG
+  format?: 'PNG' | 'JPG' | 'PSD'; // 导出格式，默认JPG
   quality?: number; // 图片质量1-100，仅对JPG有效，默认95
   rotate_landscape?: boolean; // 是否旋转横向图片（宽大于高），默认false
 }
@@ -293,12 +358,64 @@ export interface LanguageConfigData {
 
 // 保存卡图响应数据类型
 export interface SaveCardData {
-  saved_files: string[]; // 保存成功的文件路径列表（相对路径）
+  saved_files: {
+    saved_files: string[];
+    front_url?: string;
+    back_url?: string;
+    original_front_url?: string;
+    original_back_url?: string;
+    front_thumbnail_url?: string;
+    back_thumbnail_url?: string;
+  };
+}
+
+export interface VectorPreviewFont {
+  family: string;
+  url: string;
+  name: string;
+}
+
+export interface VectorPreviewTextItem {
+  idx: number;
+  text: string;
+  x: number;
+  y_baseline: number;
+  font_family: string;
+  font_size: number;
+  color: string;
+  opacity: number;
+  border_width: number;
+  border_color: string;
+}
+
+export interface VectorPreviewSvgIcon {
+  kind: string;
+  data_uri: string;
+  view_box: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  invert?: boolean;
+}
+
+export interface CardVectorPreview {
+  base_image: string;
+  width: number;
+  height: number;
+  fonts: VectorPreviewFont[];
+  text_items: VectorPreviewTextItem[];
+  svg_icons: VectorPreviewSvgIcon[];
 }
 
 // 生成卡图响应数据类型
 export interface GenerateCardData {
   image: string; // base64编码的图片数据，包含data URL前缀
+  back_image?: string;
+  text_layout?: CardTextLayout;
+  back_text_layout?: CardTextLayout;
+  vector_preview?: CardVectorPreview;
+  back_vector_preview?: CardVectorPreview;
 }
 
 // 请求参数类型
@@ -502,7 +619,7 @@ export enum TtsExportErrorCode {
 }
 // 在文件末尾添加卡牌导出相关类型定义
 export interface ExportCardParams {
-  format?: 'PNG' | 'JPG';
+  format?: 'PNG' | 'JPG' | 'PSD';
   quality?: number;
   size?: string;
   dpi?: number;

@@ -1,12 +1,13 @@
 {
   "name": "arkham-app",
   "private": true,
-  "version": "3.5.4",
+  "version": "3.5.3",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit --skipLibCheck && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "check:locales": "node scripts/check-locales.mjs"
   },
   "dependencies": {
     "@vicons/ionicons5": "^0.13.0",

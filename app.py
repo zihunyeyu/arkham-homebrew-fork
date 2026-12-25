@@ -48,6 +48,7 @@ if hasattr(sys, '_MEIPASS'):  # 打包模式
 os.environ['APP_MODE'] = IMAGE_MODE
 
 from server import app
+from bin import __version__
 
 app.window = None
 
@@ -56,7 +57,7 @@ if __name__ == '__main__':
         import webview
 
         window = webview.create_window(
-            "阿卡姆印牌姬-V3.4.1",
+            f"阿卡姆印牌姬-V{__version__}",
             app,
             width=1500,
             height=800,

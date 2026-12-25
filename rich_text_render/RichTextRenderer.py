@@ -1,9 +1,11 @@
 # RichTextRenderer.py
 import re
+import unicodedata
 # 假设 Card.py 在上一级目录
 import sys
 from dataclasses import dataclass
 from enum import Enum
+from itertools import groupby
 from typing import List, Optional, TYPE_CHECKING
 
 from PIL import Image, ImageDraw, ImageColor
@@ -28,6 +30,7 @@ from PIL import ImageFont
 
 # 定义一个类型别名，让代码更清晰
 FreeTypeFont = ImageFont.FreeTypeFont
+_CJK = re.compile(r'[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff01-\uff60]')
 
 
 @dataclass
@@ -59,6 +62,9 @@ class FontStack:
 
     def get_top_font_name(self) -> str:
         return self._stack[-1].font_name
+
+    def is_default(self) -> bool:
+        return len(self._stack) == 1
 
     def pop(self) -> Optional[FreeTypeFont]:
         if len(self._stack) > 1:
@@ -150,6 +156,7 @@ class FontCache:
     def __init__(self, font_manager: 'FontManager'):
         self.font_manager: 'FontManager' = font_manager
         self._cache: Dict[Tuple[str, int], Any] = {}
+        self._missing_glyph = {}
 
     def get_font(self, font_name: str, font_size: int):
         cache_key = (font_name, font_size)
@@ -158,7 +165,65 @@ class FontCache:
         font_obj = self.font_manager.get_font(font_name, font_size)
         self._cache[cache_key] = font_obj
         return font_obj
-    # ... 其他方法保持不变 ...
+
+    def font_for_char(self, char, font, name):
+        # 多语言预览会沿用未翻译的中文。只替换缺字，保留日文字形与卡牌图标。
+        if (self.font_manager.lang in ('zh', 'zh-CHT') or name == 'arkham-icons'
+                or not _CJK.match(char)):
+            return font, name
+        # Pillow 没有公开 cmap。用保留码位取得此字号的 .notdef 字形作比较。
+        if not self.has_glyph(char, font):
+            # 思源黑体与 Noto CJK 使用相同的字面高度和基线。
+            family = 'SourceHanSansSC-Regular' if self.font_manager.lang == 'ja' else 'simfang'
+            fallback = self.get_font(family, font.size)
+            if fallback is not None:
+                return fallback, family
+        return font, name
+
+    def has_glyph(self, char, font):
+        # Pillow does not expose the character map. Compare to the unassigned glyph.
+        key = (font.path, font.size)
+        if key not in self._missing_glyph:
+            self._missing_glyph[key] = bytes(font.getmask('\uffff'))
+        return bytes(font.getmask(char)) != self._missing_glyph[key]
+
+    def title_font_for_char(self, char, fonts, base_font, base_name):
+        script = _title_script(char)
+        preferred = fonts.get(script)
+        if preferred is None:
+            return self.font_for_char(char, base_font, base_name)
+
+        fallback = 'simfang' if script == 'zh' else 'Arkhamic'
+        for name in dict.fromkeys((preferred, base_name, fallback)):
+            font = self.get_font(name, base_font.size)
+            if font is not None and self.has_glyph(char, font):
+                return font, name
+        return base_font, base_name
+
+
+def _title_script(char):
+    if char.isdecimal():
+        return 'digit'
+    name = unicodedata.name(char, '')
+    if name.startswith(('CJK UNIFIED IDEOGRAPH-', 'CJK COMPATIBILITY IDEOGRAPH-')):
+        return 'zh'
+    if char.isalpha() and 'LATIN' in name:
+        return 'latin'
+    return None
+
+
+def _normalize_title_latin(text):
+    # Keep markup and its font names untouched. Compose only a Latin letter
+    # and its following accents before the parser splits letters and marks.
+    parts = re.split(r'(<[^<>]+>)', text)
+    for index in range(0, len(parts), 2):
+        parts[index] = re.sub(
+            r'[^\W\d_][\u0300-\u036f]+',
+            lambda match: (unicodedata.normalize('NFC', match[0])
+                           if _title_script(match[0][0]) == 'latin' else match[0]),
+            parts[index],
+        )
+    return ''.join(parts)
 
 
 @dataclass
@@ -189,6 +254,7 @@ class DrawOptions:
     has_underline: bool = False
     opacity: int = 100
     effects: Optional[list[dict]] = None
+    inline_icon_offset_em: float = 0.0
 
 
 class ImageTag:
@@ -288,25 +354,26 @@ class RichTextRenderer:
         '流浪者': ('g', 'arkham-icons'), 'rog': ('g', 'arkham-icons'),
         '潜修者': ('h', 'arkham-icons'), 'mys': ('h', 'arkham-icons'),
         '生存者': ('i', 'arkham-icons'), '求生者': ('i', 'arkham-icons'), 'sur': ('i', 'arkham-icons'),
-        '调查员': ('v', 'arkham-icons'), 'per': ('v', 'arkham-icons'),
+        '调查员': ('v', 'arkham-icons'), '调查员人数': ('v', 'arkham-icons'), 'per': ('v', 'arkham-icons'),
         # Action Icons
-        '反应': ('l', 'arkham-icons'), 'rea': ('l', 'arkham-icons'),
-        '启动': ('j', 'arkham-icons'), '箭头': ('j', 'arkham-icons'), 'act': ('j', 'arkham-icons'),
-        '免费': ('k', 'arkham-icons'), 'fre': ('k', 'arkham-icons'),
+        '反应': ('l', 'arkham-icons'), '反应触发': ('l', 'arkham-icons'), 'rea': ('l', 'arkham-icons'),
+        '启动': ('j', 'arkham-icons'), '行动触发': ('j', 'arkham-icons'), '箭头': ('j', 'arkham-icons'), 'act': ('j', 'arkham-icons'),
+        '免费': ('k', 'arkham-icons'), '免费触发': ('k', 'arkham-icons'), 'fre': ('k', 'arkham-icons'),
         # Chaos Token Icons
         '骷髅': ('m', 'arkham-icons'), 'sku': ('m', 'arkham-icons'),
         '异教徒': ('n', 'arkham-icons'), 'cul': ('n', 'arkham-icons'),
-        '石板': ('o', 'arkham-icons'), 'tab': ('o', 'arkham-icons'),
-        '古神': ('p', 'arkham-icons'), 'mon': ('p', 'arkham-icons'),
+        '石板': ('o', 'arkham-icons'), '碑匾': ('o', 'arkham-icons'), 'tab': ('o', 'arkham-icons'),
+        '古神': ('p', 'arkham-icons'), '古老者': ('p', 'arkham-icons'), 'mon': ('p', 'arkham-icons'),
         '触手': ('r', 'arkham-icons'), '大失败': ('r', 'arkham-icons'), 'ten': ('r', 'arkham-icons'),
-        '旧印': ('q', 'arkham-icons'), '大成功': ('q', 'arkham-icons'), 'eld': ('q', 'arkham-icons'),
+        '旧印': ('q', 'arkham-icons'), '远古印记': ('q', 'arkham-icons'), '大成功': ('q', 'arkham-icons'), 'eld': ('q', 'arkham-icons'),
         # Stat Icons
-        '脑': ('.', 'arkham-icons'), 'wil': ('.', 'arkham-icons'),
-        '书': ('a', 'arkham-icons'), 'int': ('a', 'arkham-icons'),
-        '拳': ('b', 'arkham-icons'), 'com': ('b', 'arkham-icons'),
-        '脚': ('c', 'arkham-icons'), 'agi': ('c', 'arkham-icons'),
-        '?': ('d', 'arkham-icons'), 'wild': ('d', 'arkham-icons'),
+        '脑': ('.', 'arkham-icons'), '意志': ('.', 'arkham-icons'), 'wil': ('.', 'arkham-icons'),
+        '书': ('a', 'arkham-icons'), '智慧': ('a', 'arkham-icons'), 'int': ('a', 'arkham-icons'),
+        '拳': ('b', 'arkham-icons'), '战斗': ('b', 'arkham-icons'), 'com': ('b', 'arkham-icons'),
+        '脚': ('c', 'arkham-icons'), '敏捷': ('c', 'arkham-icons'), 'agi': ('c', 'arkham-icons'),
+        '?': ('d', 'arkham-icons'), '百搭': ('d', 'arkham-icons'), 'wild': ('d', 'arkham-icons'),
         # Other Game Icons
+        '抄本': ('\ue901', 'arkham-icons'), 'codex': ('\ue901', 'arkham-icons'),
         '独特': ('w', 'arkham-icons'), 'uni': ('w', 'arkham-icons'),
         '点': ('y', 'arkham-icons'), 'bul': ('y', 'arkham-icons'),
         '祝福': ('s', 'arkham-icons'), 'ble': ('s', 'arkham-icons'),
@@ -328,6 +395,7 @@ class RichTextRenderer:
             line_spacing_multiplier (float): 行间距倍率，基于字体大小计算行高。默认为 1.1。
             lang (str): 语言，默认为 "zh"。
         """
+        self.compact_punctuation = False
         self.font_manager: 'FontManager' = font_manager
         self.image_manager: 'ImageManager' = image_manager
         self.image: Image.Image = image
@@ -339,7 +407,7 @@ class RichTextRenderer:
             italic=self.font_manager.get_lang_font('风味文本字体').name,
             trait=self.font_manager.get_lang_font('特性字体').name
         )
-        if lang in ['zh', 'zh-CHT']:
+        if lang in ['zh', 'zh-CHT', 'ja']:
             self.line_spacing_multiplier = 1.2
         else:
             self.line_spacing_multiplier = 1.1
@@ -370,25 +438,26 @@ class RichTextRenderer:
             (r'🚶|<流浪者>|<rog>', font_tpl.format(char='g')),
             (r'🧘|<潜修者>|<mys>', font_tpl.format(char='h')),
             (r'🏕️|<生存者>|<求生者>|<sur>', font_tpl.format(char='i')),
-            (r'🕵️|<调查员>|<per>', font_tpl.format(char='v')),
+            (r'🕵️|<调查员>|<调查员人数>|<per>', font_tpl.format(char='v')),
             # Action Icons
-            (r'⭕|<反应>|<rea>', font_tpl.format(char='l')),
-            (r'➡️|<启动>|<箭头>|<act>', font_tpl.format(char='j')),
-            (r'⚡|<免费>|<fre>️', font_tpl.format(char='k')),
+            (r'⭕|<反应>|<反应触发>|<rea>', font_tpl.format(char='l')),
+            (r'➡️|<启动>|<行动触发>|<箭头>|<act>', font_tpl.format(char='j')),
+            (r'⚡|<免费>|<免费触发>|<fre>️?', font_tpl.format(char='k')),
             # Chaos Token Icons
             (r'💀|<骷髅>|<sku>', font_tpl.format(char='m')),
             (r'👤|<异教徒>|<cul>', font_tpl.format(char='n')),
-            (r'📜|<石板>|<tab>', font_tpl.format(char='o')),
-            (r'👹|<古神>|<mon>', font_tpl.format(char='p')),
+            (r'📜|<石板>|<碑匾>|<tab>', font_tpl.format(char='o')),
+            (r'👹|<古神>|<古老者>|<mon>', font_tpl.format(char='p')),
             (r'🐙|<触手>|<大失败>|<ten>', font_tpl.format(char='r')),
-            (r'⭐|<旧印>|<大成功>|<eld>', font_tpl.format(char='q')),
+            (r'⭐|<旧印>|<远古印记>|<大成功>|<eld>', font_tpl.format(char='q')),
             # Stat Icons
-            (r'🧠|<脑>|<wil>', font_tpl.format(char='.')),
-            (r'📚|<书>|<int>', font_tpl.format(char='a')),
-            (r'👊|<拳>|<com>', font_tpl.format(char='b')),
-            (r'🦶|<脚>|<agi>', font_tpl.format(char='c')),
-            (r'❓|<\?>', font_tpl.format(char='d')),  # '?' is a special regex char, so escaped as '\?'
+            (r'🧠|<脑>|<意志>|<wil>', font_tpl.format(char='.')),
+            (r'📚|<书>|<智慧>|<int>', font_tpl.format(char='a')),
+            (r'👊|<拳>|<战斗>|<com>', font_tpl.format(char='b')),
+            (r'🦶|<脚>|<敏捷>|<agi>', font_tpl.format(char='c')),
+            (r'❓|<\?>|<百搭>|<wild>', font_tpl.format(char='d')),  # '?' is a special regex char, so escaped as '\?'
             # Other Game Icons
+            (r'📖|<抄本>|<codex>|\[codex\]', font_tpl.format(char='\ue901')),
             (r'🏅|<独特>', font_tpl.format(char='w')),
             (r'<一>', font_tpl.format(char='x')),
             (r'🔵|<点>|<bul>', font_tpl.format(char='y')),
@@ -661,8 +730,18 @@ class RichTextRenderer:
 
         parsed_items = self.rich_text_parser.parse(text, self.font_manager.lang)
 
+        # 西文解析器默认按空格分词。只拆分含中文的块，保证原文能逐字回退并换行。
+        if self.font_manager.lang not in ('zh', 'zh-CHT', 'ja') and _CJK.search(text):
+            mixed_items = []
+            for item in parsed_items:
+                if item.type == TextType.ENGLISH_BLOCK and _CJK.search(item.content):
+                    mixed_items.extend(self.rich_text_parser.split_text_by_type(item.content))
+                else:
+                    mixed_items.append(item)
+            parsed_items = mixed_items
+
         # 使用构造函数中传入的行距倍率来计算行高
-        if self.font_manager.lang in ['zh', 'zh-CHT']:
+        if self.font_manager.lang in ['zh', 'zh-CHT', 'ja']:
             if size_to_test < 27 and self.line_spacing_multiplier > 1.05:
                 line_height = int(size_to_test * 1.05)
             elif size_to_test < 29 and self.line_spacing_multiplier > 1.1:
@@ -770,33 +849,42 @@ class RichTextRenderer:
                     offset_y = -2
                 elif font_name == 'SourceHanSansSC-Regular':
                     offset_y = -9
-                elif font_name == 'arkham-icons' and self.font_manager.lang not in ['zh', 'zh-CHT']:
+                elif font_name == 'arkham-icons' and self.font_manager.lang not in ['zh', 'zh-CHT', 'ja']:
                     offset_y = -int(size_to_test * 0.112)
+                elif font_name.startswith(('NotoSansCJKjp-', 'NotoSerifCJKjp-')):
+                    offset_y -= round(font.size * 0.26)
                 elif font_name == '江城斜宋体':
                     offset_y = -9
                 if item.type == TextType.OTHER:
-                    # 一个一个push
+                    # 先写入前方暂存的西文，避免混排时文字顺序颠倒。
+                    if not pop_cache():
+                        return False, None
                     for char in item.content:
+                        char_font, char_name = font_cache.font_for_char(char, font, font_name)
                         char_offset_x = 0
                         char_offset_y = offset_y
-                        if font_name == 'simfang-Italic':
+                        if char_name == 'simfang-Italic':
                             # 使用仿宋计算字体
                             text_width, text_height = self._get_text_box(char, simfang_font)
                             text_width = int(text_width * 0.95)
                         else:
-                            text_width, text_height = self._get_text_box(char, font)
+                            text_width, text_height = self._get_text_box(char, char_font)
+                        if self.compact_punctuation and char in '，。：、；':
+                            # Keep the ink at its original origin. Only trim the
+                            # right bearing of full-width Chinese punctuation.
+                            text_width = round(text_width * .66)
                         if char == '﹒':
                             text_width = int(text_width * 0.5)
                             char_offset_x = -int(text_width * 0.5)
                         success = virtual_text_box.push(
-                            TextObject(char, font, font_name, font.size + font_addsize, text_height, text_width,
+                            TextObject(char, char_font, char_name, char_font.size + font_addsize, text_height, text_width,
                                        base_options.font_color, offset_x=char_offset_x, offset_y=char_offset_y)
                         )
                 else:
                     text_box = self._get_text_box(item.content, font)
                     text_object = TextObject(item.content, font, font_name, font.size, text_box[1], text_box[0],
                                              base_options.font_color, offset_x=0, offset_y=offset_y)
-                    if self.font_manager.lang in ['zh', 'zh-CHT']:
+                    if self.font_manager.lang in ['zh', 'zh-CHT', 'ja']:
                         virtual_text_box.push(text_object)
                     else:
                         if item.content == ' ':
@@ -949,7 +1037,7 @@ class RichTextRenderer:
 
                     # 计算图标的垂直偏移（与普通 arkham-icons 一致）
                     icon_offset_y = 0
-                    if icon_font_name == 'arkham-icons' and self.font_manager.lang not in ['zh', 'zh-CHT']:
+                    if icon_font_name == 'arkham-icons' and self.font_manager.lang not in ['zh', 'zh-CHT', 'ja']:
                         icon_offset_y = -int(size_to_test * 0.112)
 
                     # 推入图标
@@ -1029,7 +1117,7 @@ class RichTextRenderer:
     def draw_complex_text(self, text: str, polygon_vertices: List[Tuple[int, int]],
                           padding: int, options: DrawOptions,
                           draw_debug_frame: bool = False,
-                          ignore_silence=False) -> list[RenderItem]:
+                          ignore_silence=False, auto_top=None) -> list[RenderItem]:
         """
         在指定多边形区域内绘制复杂文本，并自动寻找最佳字体大小。
 
@@ -1061,11 +1149,33 @@ class RichTextRenderer:
 
         # 从布局好的VirtualTextBox中获取渲染列表
         render_list = final_vbox.get_render_list()
+        self.print_first_y = None
+        if getattr(self, 'print_layout', None) and all(isinstance(i.obj, TextObject) for i in render_list):
+            from bin.core_print import fit_lines
+            self.print_first_y = fit_lines(
+                self.print_layout, text, polygon_vertices, padding, render_list, self.image.size,
+                min_y=getattr(self, 'print_min_y', 0))
+
+        # Do not change the geometry used for the stored scan digest. A stale
+        # plan (edited text) needs the same clearance as a new investigator.
+        if (self.print_first_y is None and auto_top is not None
+                and min(y for _, y in polygon_vertices) < auto_top):
+            adjusted = [(x, max(auto_top, y)) for x, y in polygon_vertices]
+            reflow = self.find_best_fit_font_size(
+                text=text, polygon_vertices=adjusted, padding=padding, options=options)
+            if reflow is not None:
+                final_vbox = reflow
+                render_list = final_vbox.get_render_list()
 
         for item in render_list:
             if isinstance(item.obj, TextObject):
                 item.obj.opacity = options.opacity
                 item.obj.effects = options.effects
+                # Use the final fitted size. Keep the shift in the text layer
+                # so the editor, PNG and high-DPI exports share one baseline.
+                if (options.inline_icon_offset_em and item.obj.font_name == 'arkham-icons'
+                        and not item.obj.offset_y):
+                    item.obj.offset_y = round(item.obj.font.size * options.inline_icon_offset_em)
 
         # 首先获取所有辅助线线段的坐标
         guide_line_segments = final_vbox.get_guide_line_segments()
@@ -1157,7 +1267,9 @@ class RichTextRenderer:
     def draw_line(self, text: str, position: Tuple[int, int],
                   alignment: TextAlignment, options: DrawOptions,
                   vertical: bool = False, vertical_line_spacing: float = 1.2,
-                  max_length: Optional[int] = None, debug_draw_range: bool = False) -> list[RenderItem]:
+                  max_length: Optional[int] = None, debug_draw_range: bool = False,
+                  name_spacing: Optional[tuple[float, float]] = None,
+                  title_fonts: Optional[dict[str, str]] = None) -> list[RenderItem]:
         """
         绘制一行支持HTML语法的文本，支持水平和垂直两种模式。
 
@@ -1182,13 +1294,15 @@ class RichTextRenderer:
         """
         # 预处理文本
         text = self._preprocess_text(text)
+        if title_fonts and 'latin' in title_fonts:
+            text = _normalize_title_latin(text)
 
         # 解析HTML标签（仅一次）
         parsed_items = self.rich_text_parser.parse(text)
+        font_cache_local = FontCache(self.font_manager)
 
         # 为不同的测试字号构建渲染片段并测量总长/尺寸
         def build_segments_and_measure(base_font_size: int):
-            font_cache_local = FontCache(self.font_manager)
             try:
                 base_font_local = font_cache_local.get_font(options.font_name, base_font_size)
             except Exception as e:
@@ -1210,38 +1324,41 @@ class RichTextRenderer:
                     font_name_local = font_stack_local.get_top_font_name()
                     text_content = item.content
 
-                    if item.type == TextType.OTHER or (vertical & (item.type == TextType.ENGLISH)):
-                        for char in text_content:
-                            c_w, c_h = self._get_text_box(char, font_local)
-                            spaced_h = int(c_h * vertical_line_spacing) if vertical else c_h
-                            segments.append({
-                                'text': char,
-                                'font': font_local,
-                                'font_name': font_name_local,
-                                'width': c_w,
-                                'height': c_h,
-                                'spaced_height': spaced_h,
-                                'color': options.font_color,
-                                'offset_y': font_offset_y
-                            })
-                            if vertical:
-                                t_height += spaced_h
-                                m_width = max(m_width, c_w)
-                            else:
-                                t_width += c_w
-                                m_height = max(m_height, c_h)
+                    apply_title_fonts = title_fonts and font_stack_local.is_default()
+                    split_chars = item.type == TextType.OTHER or (vertical and item.type == TextType.ENGLISH)
+                    if apply_title_fonts:
+                        def select_font(char):
+                            return font_cache_local.title_font_for_char(
+                                char, title_fonts, base_font_local, options.font_name)
+
+                        if split_chars:
+                            glyphs = ((char, *select_font(char)) for char in text_content)
+                        else:
+                            glyphs = ((''.join(chars), *font)
+                                      for font, chars in groupby(text_content, key=select_font))
+                    elif split_chars:
+                        glyphs = ((char, *font_cache_local.font_for_char(char, font_local, font_name_local))
+                                  for char in text_content)
                     else:
-                        c_w, c_h = self._get_text_box(text_content, font_local)
+                        glyphs = [(text_content, font_local, font_name_local)]
+
+                    for glyph, glyph_font, glyph_name in glyphs:
+                        c_w, c_h = self._get_text_box(glyph, glyph_font)
                         spaced_h = int(c_h * vertical_line_spacing) if vertical else c_h
+                        offset_y = font_offset_y
+                        if apply_title_fonts and glyph_font is not base_font_local:
+                            offset_y += base_font_local.getmetrics()[0] - glyph_font.getmetrics()[0]
                         segments.append({
-                            'text': text_content,
-                            'font': font_local,
-                            'font_name': font_name_local,
+                            'text': glyph,
+                            'font': glyph_font,
+                            'font_name': glyph_name,
+                            'layout_font': font_name_local,
                             'width': c_w,
                             'height': c_h,
                             'spaced_height': spaced_h,
                             'color': options.font_color,
-                            'offset_y': font_offset_y
+                            'offset_y': offset_y,
+                            'uses_title_override': apply_title_fonts and glyph_font is not base_font_local
                         })
                         if vertical:
                             t_height += spaced_h
@@ -1285,6 +1402,18 @@ class RichTextRenderer:
                         font_offset_y = 0
                         font_stack_local.pop()
 
+            if name_spacing and not vertical and max_length and t_width >= .94 * max_length:
+                # Change advances, keeping each glyph centred in its own cell.
+                for segment in segments:
+                    ch = segment['text']
+                    if len(ch) != 1 or (ch != '·' and not '一' <= ch <= '鿿'):
+                        continue
+                    width = segment['width']
+                    factor = name_spacing[1] if ch == '·' else name_spacing[0]
+                    advance = round(width * factor)
+                    segment['inset'] = (advance - width) // 2
+                    segment['width'] = advance
+                    t_width += advance - width
             return segments, t_width, t_height, m_height, m_width
 
         # 贪心缩放：当设置了最大绘制长度时，若超限则逐步减小字号
@@ -1300,8 +1429,8 @@ class RichTextRenderer:
                 return False
             return (total_height > max_length) if vertical else (total_width > max_length)
 
-        while exceeds_limit() and steps_used < max_steps and final_font_size > min_font_size:
-            final_font_size -= 2
+        while exceeds_limit() and (title_fonts is not None or steps_used < max_steps) and final_font_size > min_font_size:
+            final_font_size = max(min_font_size, final_font_size - 2)
             steps_used += 1
             render_segments, total_width, total_height, max_height, max_width = build_segments_and_measure(
                 final_font_size)
@@ -1393,6 +1522,9 @@ class RichTextRenderer:
                 self.draw.rectangle([(box_left, box_top), (box_right, box_bottom)], outline="red", width=1)
 
         # 第二遍：实际绘制文本，同时创建RenderItem列表
+        # Mixed fonts can have different ascenders and default ink offsets. Use
+        # the measured ink top in vertical titles so each segment fits its cell.
+        align_vertical_ink = vertical and any(s['uses_title_override'] for s in render_segments)
         current_x = start_x
         current_y = start_y
         render_items = []  # 用于存储RenderItem对象
@@ -1427,6 +1559,8 @@ class RichTextRenderer:
                 if vertical:
                     char_x = start_x + (max_width - segment['width']) // 2
                     char_y = current_y
+                    if align_vertical_ink:
+                        char_y -= segment['font'].getbbox(segment['text'])[1]
 
                     render_item = RenderItem(obj=text_obj, x=char_x, y=char_y)
                     render_items.append(render_item)
@@ -1450,20 +1584,21 @@ class RichTextRenderer:
                     current_y += segment['spaced_height']
                 else:
                     offset_y = 0
-                    if text_obj.font_name == 'SourceHanSansSC-Regular':
+                    if segment.get('layout_font', text_obj.font_name) == 'SourceHanSansSC-Regular':
                         offset_y = -(text_obj.font_size * 0.4)
+                    glyph_x = current_x + segment.get('inset', 0)
                     offset_y += segment['offset_y']
 
                     render_item = RenderItem(
                         obj=text_obj,
-                        x=current_x,
+                        x=glyph_x,
                         y=start_y + offset_y
                     )
                     render_items.append(render_item)
 
                     if use_enhanced:
                         text_items.append((
-                            (current_x, start_y + offset_y),
+                            (glyph_x, start_y + offset_y),
                             segment['text'],
                             segment['font'],
                             self._normalize_color(segment['color']),
@@ -1472,7 +1607,7 @@ class RichTextRenderer:
                         ))
                     else:
                         fast_text_items.append((
-                            current_x, start_y + offset_y,
+                            glyph_x, start_y + offset_y,
                             segment['text'],
                             segment['font'],
                             segment['color']
@@ -1523,7 +1658,7 @@ class RichTextRenderer:
             else:
                 # 水平模式的下划线
                 underline_y = start_y + max_height + 2
-                if self.font_manager.lang in ['zh', 'zh-CHT']:
+                if self.font_manager.lang in ['zh', 'zh-CHT', 'ja']:
                     y_offset = 12
                 else:
                     y_offset = 0

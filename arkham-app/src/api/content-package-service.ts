@@ -1,6 +1,6 @@
+import type { CardLayout, PackageSort } from '@/types/content-package'
 // content-package-service.ts
 import {httpClient, ApiError} from './http-client';
-import type {ApiResponse} from './types';
 
 /**
  * 内容包导出TTS物品的请求数据结构
@@ -14,6 +14,7 @@ export interface ExportContentPackageTtsRequest {
  * 内容包导出TTS物品的响应数据结构
  */
 export interface ExportContentPackageTtsData {
+    copies: number;
     /** 操作日志信息 */
     logs: string[];
     /** TTS保存目录的文件路径（Windows系统） */
@@ -42,6 +43,76 @@ export interface ExportContentPackageArkhamdbData {
     arkhamdb_data?: any;
     /** 输出文件路径 */
     output_path?: string;
+}
+
+/**
+ * 内容包导出arkham.build自定义内容JSON的请求数据结构
+ */
+export interface ExportContentPackageArkhambuildRequest {
+    /** 内容包文件的相对路径 */
+    package_path: string;
+    /** 可选的输出文件路径 */
+    output_path?: string;
+    /** 是否同时导出 AVIF 卡图（false = 只导出 JSON） */
+    export_avif?: boolean;
+}
+
+/**
+ * 内容包导出arkham.build自定义内容JSON的响应数据结构
+ */
+export interface ExportContentPackageArkhambuildData {
+    /** 操作日志信息 */
+    logs: string[];
+    /** arkham.build自定义内容数据 */
+    arkhamdb_data?: any;
+    /** 输出文件路径 */
+    output_path?: string;
+    json_stats?: { converted: number; reused: number; removed: number; written: boolean };
+    image_stats?: { rendered: number; reused: number; output_dir: string } | null;
+    avif_files?: string[];
+}
+
+/**
+ * 一键导出 ARKPACK1 (.pack) MOD 内容包的请求数据结构
+ */
+export interface ExportContentPackageModPackRequest {
+    /** 内容包文件的相对路径 */
+    package_path: string;
+    /** 资源包分型：auto 自动识别拆分、story 故事包、investigator 调查员包 */
+    kind?: 'auto' | 'story' | 'investigator';
+    /** 故事包子类型 */
+    story_kind?: 'campaign' | 'standalone' | 'challenge' | 'variant';
+    /** 包版本号 */
+    version?: string;
+    /** 可选直装同步目录（如 ArkhamDesktop/mod-assets） */
+    sync_mod_assets_dir?: string;
+    /** 可选分组子目录（如 official-content 或 homebrew） */
+    mod_group?: string;
+}
+
+/**
+ * 一键导出 ARKPACK1 (.pack) MOD 内容包的响应数据结构
+ */
+export interface ExportContentPackageModPackData {
+    slug: string;
+    version: string;
+    output_dir: string;
+    core_dir: string;
+    packs: Array<{
+        path: string;
+        id: string;
+        version: string;
+        kind: 'story' | 'investigator';
+        storyKind?: 'campaign' | 'standalone' | 'challenge' | 'variant';
+        series?: string;
+        mount: string;
+        digest: string;
+        files: number;
+        sizeBytes: number;
+        format: 'pack';
+    }>;
+    synced_paths: string[];
+    logs: string[];
 }
 
 /**
@@ -84,6 +155,9 @@ export interface GetContentPackageEncounterGroupsData {
  * 卡牌编号方案项
  */
 export interface CardNumberingPlanItem {
+    level?: number | string;
+    file_created?: number | null;
+    creation_source?: 'file' | 'card' | 'unknown' | null;
     /** 卡牌文件路径 */
     filename: string;
     /** 卡牌名称 */
@@ -106,6 +180,8 @@ export interface CardNumberingPlanItem {
  * 生成卡牌编号方案的请求数据结构
  */
 export interface GenerateCardNumberingPlanRequest {
+    sort_options?: PackageSort;
+    draft?: { filename: string; layout: CardLayout }[];
     /** 内容包文件的相对路径 */
     package_path: string;
     /** 无遭遇组卡牌的位置，'before' 或 'after' */
@@ -216,12 +292,9 @@ export class ContentPackageService {
                 }
             );
 
-            // 确保响应有logs属性
-            if (!response.logs) {
-                response.logs = [];
-            }
-
-            return response;
+            const data = response.data.data;
+            if (!data) throw new ApiError(14005, '导出接口未返回结果');
+            return { ...data, logs: data.logs ?? [] };
         } catch (error) {
             if (error instanceof ApiError) {
                 throw error;
@@ -255,17 +328,77 @@ export class ContentPackageService {
                 }
             );
 
-            // 确保响应有logs属性
-            if (!response.logs) {
-                response.logs = [];
-            }
-
-            return response;
+            const data = response.data.data;
+            if (!data) throw new ApiError(14005, '导出接口未返回结果');
+            return { ...data, logs: data.logs ?? [] };
         } catch (error) {
             if (error instanceof ApiError) {
                 throw error;
             }
             throw new ApiError(14005, '导出内容包到ArkhamDB失败（系统错误）', error);
+        }
+    }
+
+    /**
+     * 导出内容包到 arkham.build 自定义内容 JSON 格式
+     * @param packagePath 内容包文件的相对路径
+     * @param outputPath 可选的输出文件路径
+     * @returns 导出结果，包含日志信息和文件路径
+     * @throws {ApiError} 当导出失败时抛出错误
+     */
+    public static async exportToArkhambuild(
+        packagePath: string,
+        outputPath?: string,
+        exportAvif: boolean = true
+    ): Promise<ExportContentPackageArkhambuildData> {
+        try {
+            const requestData: ExportContentPackageArkhambuildRequest = {
+                package_path: packagePath,
+                output_path: outputPath,
+                export_avif: exportAvif
+            };
+
+            const response = await httpClient.post<ExportContentPackageArkhambuildData>(
+                '/api/content-package/export-arkhambuild',
+                requestData,
+                {
+                    timeout: 120000 // 导出可能较耗时，设置120秒超时
+                }
+            );
+
+            const data = response.data.data;
+            if (!data) throw new ApiError(14005, '导出接口未返回结果');
+            return { ...data, logs: data.logs ?? [] };
+        } catch (error) {
+            if (error instanceof ApiError) {
+                throw error;
+            }
+            throw new ApiError(14005, '导出内容包到arkham.build失败（系统错误）', error);
+        }
+    }
+
+    /**
+     * 一键导出符合 ARKPACK1 (.pack) 与 story/investigator 规范的 MOD 内容包
+     */
+    public static async exportToModPack(
+        request: ExportContentPackageModPackRequest
+    ): Promise<ExportContentPackageModPackData> {
+        try {
+            const response = await httpClient.post<ExportContentPackageModPackData>(
+                '/api/content-package/export-mod-pack',
+                request,
+                {
+                    timeout: 180000
+                }
+            );
+            const data = response.data.data;
+            if (!data) throw new ApiError(14005, 'MOD 包导出接口未返回结果');
+            return { ...data, logs: data.logs ?? [] };
+        } catch (error) {
+            if (error instanceof ApiError) {
+                throw error;
+            }
+            throw new ApiError(14005, '导出 MOD 内容包 (.pack) 失败（系统错误）', error);
         }
     }
 
@@ -326,10 +459,14 @@ export class ContentPackageService {
         noEncounterPosition: string = 'before',
         startNumber: number = 1,
         footerCopyright?: string,
-        footerIconPath?: string
+        footerIconPath?: string,
+        draft?: {filename: string; layout: CardLayout}[],
+        sortOptions?: PackageSort
     ): Promise<GenerateCardNumberingPlanData> {
         try {
             const requestData: GenerateCardNumberingPlanRequest = {
+                draft,
+                sort_options: sortOptions,
                 package_path: packagePath,
                 no_encounter_position: noEncounterPosition,
                 start_number: startNumber,
@@ -476,12 +613,54 @@ export class ContentPackageService {
             throw new ApiError(14012, '获取PNP导出日志失败', error);
         }
     }
+
+    /**
+     * 按 slug + 现有 card_number 刷新内容包所有卡的 build_code
+     * @param packagePath 内容包文件相对路径
+     */
+    public static async regenerateBuildCodes(packagePath: string): Promise<{ logs: string[] }> {
+        try {
+            const response = (await httpClient.post(
+                '/api/content-package/regenerate-build-codes',
+                { package_path: packagePath },
+                { timeout: 60000 }
+            )).data.data;
+            return response;
+        } catch (error) {
+            if (error instanceof ApiError) {
+                throw error;
+            }
+            throw new ApiError(14014, '刷新 build_code 失败', error);
+        }
+    }
+
+    /**
+     * 查询某张卡牌属于哪些内容包
+     * @param filename 卡牌相对路径
+     */
+    public static async getPackagesForCard(filename: string): Promise<{
+        packages: Array<{ path: string; name: string; code?: string; slug?: string }>;
+    }> {
+        try {
+            const response = (await httpClient.get(
+                `/api/content-package/packages-for-card?filename=${encodeURIComponent(filename)}`
+            )).data.data;
+            return response;
+        } catch (error) {
+            if (error instanceof ApiError) {
+                throw error;
+            }
+            throw new ApiError(14013, '查询卡牌所属内容包失败', error);
+        }
+    }
 }
 
 // 导出便捷方法
 export const {
     exportToTts,
     exportToArkhamdb,
+    exportToArkhambuild,
+    exportToModPack,
     getEncounterGroups,
     generateCardNumberingPlan,
     applyCardNumbering,

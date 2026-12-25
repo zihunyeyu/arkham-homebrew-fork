@@ -1,12 +1,40 @@
 export default {
+  backOrder: {
+    "heading": "Deckbuilding section order",
+    "reset": "Reset order",
+    "up": "Move {section} up",
+    "down": "Move {section} down",
+    "storyLast": "The story always appears last.",
+    "moved": "{section} moved to position {position}.",
+    "sections": {
+      "size": "Deck size",
+      "option": "Deckbuilding options",
+      "requirement": "Deckbuilding requirements",
+      "other": "Other deckbuilding requirements"
+    }
+  },
+  icons: {
+    bank: 'Library', back: 'Adjust', search: 'Search by name or code', core: 'Core 2026',
+    error: 'Could not load the local icon library', credit: 'Community collection and encounter symbols',
+    saveDirectory: 'Save settings to manage icons in the new directory.',
+    manage: 'Icon settings', import: 'Import SVG', pick: 'Choose an icon',
+    encounter: 'Encounter icon', footer: 'Footer icon', scale: 'Scale', x: 'Horizontal', y: 'Vertical',
+    contrast: 'Toggle background', reset: 'Reset', cancel: 'Cancel', save: 'Save and use',
+    hint: 'Drag to reposition. Offsets are percentages of the dashed icon slot. All cards using this icon in this workspace will use the saved settings.'
+  },
   // FormField component
   field: {
+    dreaming: 'Dream',
+    dreamingHint: 'Dreaming — enter the value at the start of the text, e.g. “Dreaming 2.”',
     pleaseEnter: 'Please enter {name}',
     pleaseSelect: 'Please select {name}',
     add: 'Add {name}',
     input: 'Enter {name}',
     addItem: 'Add',
     viewFieldDescription: 'View field description',
+    selectCard: 'Select card',
+    clickToSelectCard: 'Select related card',
+    clear: 'Clear',
     fieldDescription: 'Field Description',
     help: 'Help',
     close: 'Close',
@@ -19,6 +47,14 @@ export default {
     fileSizeExceeded: 'File size exceeds limit, maximum supported {size}',
     fileReadFailed: 'File read failed',
     imageProcessFailed: 'Image processing failed, please try again',
+    code: 'Card code',
+    autoCode: 'Generated on export',
+    moveEarlier: 'Move earlier',
+    moveLater: 'Move later',
+    confirmEdit: 'Apply changes',
+    skillHint: 'Type or insert icons',
+    insertSkill: 'Insert {name}',
+    traitHint: 'Click to edit or drag to reorder',
     editItem: 'Edit item',
     moveUp: 'Move up',
     moveDown: 'Move down',
@@ -26,7 +62,24 @@ export default {
   },
 
   // FormEditPanel component
+  titleFonts: {
+    label: "Card title fonts",
+    zh: "Chinese",
+    latin: "Latin letters",
+    digit: "Digits",
+    auto: "Auto",
+    reset: "Reset all to auto",
+    hint: "Choose a font for each kind of character in the title. Missing characters use a fallback font.",
+    loadFailed: "The font list is unavailable.",
+  },
   panel: {
+    loadFromCacheFailed: 'Could not load the draft',
+    noUnsavedFiles: 'No unsaved files',
+    saveAllSuccess: 'Saved {count} files',
+    saveAllPartial: 'Saved {success} files. Failed to save {failed}.',
+    saveAllFailed: 'Save failed',
+    expand: 'Expand',
+    collapse: 'Collapse',
     close:'close',
     cardEditor: 'Card Editor',
     importJson: 'Import JSON',
@@ -77,15 +130,19 @@ export default {
 
     // Card info
     cardInfo: 'Card Information',
+    locationNight: 'Night location (cool gray on both sides)',
+    agendaNight: 'Night agenda (cool gray on both sides)',
+    rewardCard: 'Reward card (gold cost and level)',
     advancedTextLayout: 'Advanced Text Layout',
-    illustrator: '🎨 Illustrator',
-    encounterGroupNumber: '📋 Encounter Group',
-    cardNumber: '📋 Card Number',
-    cardRemarks: '📝 Card Notes',
+    illustrator: 'Illustrator',
+    encounterGroupNumber: 'Encounter Group',
+    cardNumber: 'Card Number',
+    cardRemarks: 'Card Notes',
     cardQuantity: 'Card Quantity',
     copyright: 'Copyright',
-    footerIcon: 'Footer Icon (overrides workspace setting when set)',
-    footerIconPlaceholder: 'Optional: choose a PNG in workspace root as footer icon',
+    footerIcon: 'Footer Icon',
+    footerIconHint: 'A selected PNG or SVG overrides the workspace default.',
+    footerIconPlaceholder: 'Use workspace default',
     investigatorFooterType: 'Investigator Footer Style',
     investigatorFooterTypeNormal: 'Normal',
     investigatorFooterTypeBigArt: 'Full-art effects',
@@ -118,7 +175,7 @@ export default {
     save: 'Save',
 
     // Shortcuts
-    ctrlS: '(Ctrl+S)',
+    ctrlS: 'Ctrl+S',
 
     // Message prompts
     noFileSelected: 'No file selected',
@@ -169,18 +226,32 @@ export default {
 
   // Quick Navigation
   nav: {
+    jump: 'Jump to section',
     cardType: 'Card Type',
     properties: 'Properties',
     illustration: 'Illustration',
     textLayout: 'Text Layout',
-    cardInfo: 'Card Info',
-    ttsScript: 'TTS Script',
+    cardInfo: 'Deckbuilding & links',
+    ttsScript: 'TTS Options',
     tags: 'Tags',
     deckOptions: 'Deck Options'
   },
 
   // Card property groups
+  shortGroups: {
+    basic: 'Basic',
+    stats: 'Stats',
+    text: 'Text',
+    location: 'Site',
+    encounter: 'Set',
+    art: 'Art',
+    other: 'More',
+    deck: 'Deck',
+    tts: 'TTS',
+  },
   groups: {
+    deck: 'Deck rules',
+    tts: 'TTS',
     basic: 'Basic',
     stats: 'Stats',
     text: 'Text',
@@ -239,7 +310,24 @@ export default {
   },
 
   // Class Selector
+  scenarioGroups: {
+    title: 'Combined token effects',
+    tokensLabel: 'Tokens',
+    tokensPlaceholder: 'Select tokens for this group',
+    tokensHint: 'Each token can only be used once',
+    textLabel: 'Effect text',
+    textPlaceholder: 'Enter the effect for this group',
+    add: 'Add group',
+    remove: 'Remove group',
+    groupLabel: 'Group {index}',
+    allUsedHint: 'All available tokens are in use',
+    tokenSkull: 'Skull',
+    tokenCultist: 'Cultist',
+    tokenTablet: 'Tablet',
+    tokenElderThing: 'Elder Thing',
+  },
   classSelector: {
+    selectedSubclasses: 'Selected classes (click to remove)',
     guardian: 'Guardian',
     seeker: 'Seeker',
     rogue: 'Rogue',
@@ -253,6 +341,7 @@ export default {
 
   // Slot Selector
   slotSelector: {
+    none: 'None',
     ally: 'Ally',
     body: 'Body',
     accessory: 'Accessory',
@@ -260,6 +349,7 @@ export default {
     twoHands: 'Two-Handed',
     arcane: 'Arcane',
     twoArcane: 'Two Arcane',
+    head: 'Head',
     tarot: 'Tarot'
   },
 
@@ -293,7 +383,7 @@ export default {
   // Tags Editor
   tags: {
     title: 'Card Tags',
-    description: 'Set special attribute tags for cards, these tags will be retained during export',
+    description: 'Included in exports',
     permanent: {
       label: 'Permanent Card',
       name: 'Permanent',
@@ -308,6 +398,10 @@ export default {
       label: 'Myriad Card',
       name: 'Myriad',
       description: 'Myriad cards can have 3 copies in a deck, and purchasing multiple copies only costs experience once'
+    },
+    limit_one_per_deck: {
+      label: 'Limit 1 per deck',
+      description: 'Set the exported deck limit to 1 without changing the number of copies in the pack.'
     },
     exile: {
       label: 'Exile',

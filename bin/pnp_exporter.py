@@ -34,7 +34,7 @@ class PNPExporter:
     }
 
     def __init__(self, export_params: Dict[str, Any], workspace_manager, task_id: Optional[str] = None,
-                 log_callback=None):
+                 log_callback=None, card_reader=None):
         """
         初始化PNP导出器
 
@@ -49,6 +49,7 @@ class PNPExporter:
         self.logs = []
         self.task_id = task_id
         self.log_callback = log_callback
+        self.card_reader = card_reader or self._read_card_json
 
         # 创建ExportHelper实例
         self.export_helper = ExportHelper(export_params, workspace_manager)
@@ -157,7 +158,9 @@ class PNPExporter:
     def _export_card_images(
             self,
             cards: List[Dict[str, Any]],
-            temp_dir: str
+            temp_dir: str,
+            skip_default_back: bool = False,
+            use_vector_text: bool = False
     ) -> List[Dict[str, Any]]:
         """
         导出所有卡牌图片到临时目录
@@ -165,6 +168,7 @@ class PNPExporter:
         Args:
             cards: 卡牌列表
             temp_dir: 临时目录路径
+            skip_default_back: 是否跳过默认静态卡背（仅图片导出模式使用）
 
         Returns:
             导出结果列表，每项包含卡牌信息和导出的图片路径
@@ -176,18 +180,17 @@ class PNPExporter:
             try:
                 card_filename = card_meta.get('filename', '')
                 if not card_filename:
-                    self._add_log(f"✗ 跳过卡牌 {i + 1}: 缺少文件名")
-                    continue
-
-                # 读取卡牌数据
-                card_data = self._read_card_json(card_filename)
+                    raise ValueError(f"第 {i + 1} 项缺少文件名")
+                card_data = self.card_reader(card_filename)
                 if not card_data:
-                    self._add_log(f"✗ 跳过卡牌 {i + 1}: 无法读取卡牌数据")
-                    continue
+                    copies = (card_meta.get('layout') or {}).get('quantity', 1)
+                    raise ValueError(f"无法读取 {card_filename}（{copies} 份）")
 
                 card_name = card_data.get('name', f'Card_{i + 1}')
                 card_number = card_data.get('card_number', '')
-                quantity = card_data.get('quantity', 1)
+                quantity = int(card_data.get('quantity') or 1)
+                if not 1 <= quantity <= 999:
+                    raise ValueError(f'{card_filename} 份数应为 1–999')
                 encounter_group_number = card_data.get('encounter_group_number', '')
 
                 self._add_log(f"正在导出卡牌: {card_name} (编号: {card_number}, 数量: {quantity})")
@@ -231,6 +234,8 @@ class PNPExporter:
                             new_encounter_group_number = f"{current_encounter_num}"
 
                         card_data_copy['encounter_group_number'] = new_encounter_group_number
+                        if card_data.get('back'):
+                            card_data_copy['back'] = {**card_data['back'], 'encounter_group_number': new_encounter_group_number}
 
                         self._add_log(
                             f"  → 生成第 {copy_idx + 1}/{quantity} 张，遭遇组编号: {new_encounter_group_number}")
@@ -238,19 +243,27 @@ class PNPExporter:
                         # 导出这张独立编号的卡牌
                         result = self._export_single_card_with_data(
                             card_filename, card_data_copy, card_name,
-                            card_export_index, temp_dir
+                            card_export_index, temp_dir,
+                            skip_default_back=skip_default_back,
+                            use_vector_text=use_vector_text
                         )
 
-                        if result:
-                            # quantity设为1，因为这是独立导出的单张卡
-                            result['quantity'] = 1
-                            result['card_data'] = card_data_copy
-                            exported_cards.append(result)
-                            card_export_index += 1
+                        if not result:
+                            raise ValueError(f"{card_filename} 第 {copy_idx + 1} 份渲染失败")
+                        # quantity设为1，因为这是独立导出的单张卡
+                        result['quantity'] = 1
+                        result['card_data'] = card_data_copy
+                        exported_cards.append(result)
+                        card_export_index += 1
 
                 else:
                     # 范围模式：使用原有的复制逻辑
-                    result = self.export_helper.export_card_auto(card_filename)
+                    export_kwargs = {'skip_default_back': skip_default_back}
+                    if use_vector_text:
+                        export_kwargs['return_vector_text'] = True
+                    result = self.export_helper.export_card_auto(
+                        card_filename, card_data, **export_kwargs
+                    )
 
                     # 检查是否为双面卡牌
                     if isinstance(result, dict):
@@ -259,9 +272,9 @@ class PNPExporter:
                         back_image = result.get('back')
 
                         if not front_image or not back_image:
-                            self._add_log(f"✗ 错误: 卡牌 {card_name} 缺少正面或背面图片！")
-                            continue
+                            raise ValueError(f"{card_filename} 缺少正面或背面图片")
 
+                        is_landscape = front_image.width > front_image.height
                         # 保存图片
                         front_path, back_path = self._save_card_images(
                             front_image, back_image, card_name, card_export_index, temp_dir
@@ -275,21 +288,35 @@ class PNPExporter:
                             'quantity': quantity,
                             'front_path': front_path,
                             'back_path': back_path,
+                            'front_vector_text': result.get('front_vector_text'),
+                            'back_vector_text': result.get('back_vector_text'),
+                            'is_landscape': is_landscape,
                             'is_double_sided': True
                         })
 
                         card_export_index += 1
                         self._add_log(f"✓ 成功导出双面卡牌: {card_name}")
+                    elif skip_default_back and result is not None:
+                        front_path, back_path = self._save_card_images(
+                            result, None, card_name, card_export_index, temp_dir
+                        )
+                        exported_cards.append({
+                            'card_meta': card_meta,
+                            'card_data': card_data,
+                            'card_name': card_name,
+                            'card_number': card_number,
+                            'quantity': quantity,
+                            'front_path': front_path,
+                            'back_path': back_path,
+                            'is_double_sided': False
+                        })
+                        card_export_index += 1
+                        self._add_log(f"✓ 成功导出正面卡牌（跳过默认卡背）: {card_name}")
                     else:
                         # 单面卡牌 - 这不应该发生，因为我们要求所有卡牌都是双面的
-                        self._add_log(f"✗ 错误: 卡牌 {card_name} 只有单面，无法导出PNP！")
-                        continue
-
+                        raise ValueError(f"{card_filename} 只有单面，无法导出 PNP")
             except Exception as e:
-                self._add_log(f"✗ 导出卡牌 {i + 1} 失败: {e}")
-                import traceback
-                self._add_log(f"  详细错误: {traceback.format_exc()}")
-                continue
+                raise ValueError(f"导出第 {i + 1} 项失败：{e}") from e
 
         return exported_cards
 
@@ -310,7 +337,9 @@ class PNPExporter:
             card_data: Dict[str, Any],
             card_name: str,
             index: int,
-            temp_dir: str
+            temp_dir: str,
+            skip_default_back: bool = False,
+            use_vector_text: bool = False
     ) -> Optional[Dict[str, Any]]:
         """
         使用修改后的卡牌数据导出单张卡牌
@@ -321,26 +350,19 @@ class PNPExporter:
             card_name: 卡牌名称
             index: 卡牌索引（用于文件名）
             temp_dir: 临时目录
+            skip_default_back: 是否跳过默认静态卡背
+            use_vector_text: 是否分离矢量文字层（供PDF矢量文字渲染）
 
         Returns:
             导出结果字典，失败返回None
         """
         try:
-            # 创建临时文件保存修改后的卡牌数据
-            temp_card_file = os.path.join(temp_dir, f"temp_card_{index}.json")
-            with open(temp_card_file, 'w', encoding='utf-8') as f:
-                json.dump(card_data, f, ensure_ascii=False, indent=2)
-
-            # 使用ExportHelper导出这张卡牌
-            result = self.export_helper.export_card_auto(temp_card_file)
-
-            # 删除临时文件
-            try:
-                os.remove(temp_card_file)
-            except Exception:
-                pass
-
-            # 检查是否为双面卡牌
+            export_kwargs = {'skip_default_back': skip_default_back}
+            if use_vector_text:
+                export_kwargs['return_vector_text'] = True
+            result = self.export_helper.export_card_auto(
+                card_filename, card_data, **export_kwargs
+            )
             if isinstance(result, dict):
                 front_image = result.get('front')
                 back_image = result.get('back')
@@ -349,6 +371,7 @@ class PNPExporter:
                     self._add_log(f"✗ 错误: 卡牌 {card_name} 缺少正面或背面图片！")
                     return None
 
+                is_landscape = front_image.width > front_image.height
                 # 保存图片
                 front_path, back_path = self._save_card_images(
                     front_image, back_image, card_name, index, temp_dir
@@ -362,7 +385,24 @@ class PNPExporter:
                     'quantity': 1,  # 单张卡
                     'front_path': front_path,
                     'back_path': back_path,
+                    'front_vector_text': result.get('front_vector_text'),
+                    'back_vector_text': result.get('back_vector_text'),
+                    'is_landscape': is_landscape,
                     'is_double_sided': True
+                }
+            elif skip_default_back and result is not None:
+                front_path, back_path = self._save_card_images(
+                    result, None, card_name, index, temp_dir
+                )
+                return {
+                    'card_meta': {'filename': card_filename},
+                    'card_data': card_data,
+                    'card_name': card_name,
+                    'card_number': card_data.get('card_number', ''),
+                    'quantity': 1,
+                    'front_path': front_path,
+                    'back_path': back_path,
+                    'is_double_sided': False
                 }
             else:
                 self._add_log(f"✗ 错误: 卡牌 {card_name} 只有单面，无法导出PNP！")
@@ -377,23 +417,23 @@ class PNPExporter:
     def _save_card_images(
             self,
             front_image: Image.Image,
-            back_image: Image.Image,
+            back_image: Optional[Image.Image],
             card_name: str,
             index: int,
             temp_dir: str
-    ) -> Tuple[str, str]:
+    ) -> Tuple[str, Optional[str]]:
         """
         保存卡牌图片，如果是横向卡牌则旋转
 
         Args:
             front_image: 正面图片
-            back_image: 背面图片
+            back_image: 背面图片（跳过默认卡背时为 None）
             card_name: 卡牌名称
             index: 卡牌索引
             temp_dir: 临时目录
 
         Returns:
-            (正面图片路径, 背面图片路径)
+            (正面图片路径, 背面图片路径或None)
         """
         # 检查是否为横向卡牌
         is_landscape = front_image.width > front_image.height
@@ -401,20 +441,21 @@ class PNPExporter:
         if is_landscape:
             # 横向卡牌：正面逆时针旋转90度，背面顺时针旋转90度
             front_image = front_image.rotate(90, expand=True)
-            back_image = back_image.rotate(-90, expand=True)
+            if back_image is not None:
+                back_image = back_image.rotate(-90, expand=True)
             self._add_log(f"卡牌 {card_name} 为横向，已旋转")
 
         # 生成文件名（使用索引确保唯一性和排序）
         safe_name = "".join(c for c in card_name if c.isalnum() or c in (' ', '-', '_')).strip()
         front_filename = f"{index:04d}_{safe_name}_front.png"
-        back_filename = f"{index:04d}_{safe_name}_back.png"
-
         front_path = os.path.join(temp_dir, front_filename)
-        back_path = os.path.join(temp_dir, back_filename)
-
-        # 保存图片
         front_image.save(front_path, 'PNG')
-        back_image.save(back_path, 'PNG')
+
+        back_path: Optional[str] = None
+        if back_image is not None:
+            back_filename = f"{index:04d}_{safe_name}_back.png"
+            back_path = os.path.join(temp_dir, back_filename)
+            back_image.save(back_path, 'PNG')
 
         return front_path, back_path
 
@@ -473,12 +514,25 @@ class PNPExporter:
                 # 设置页面大小为卡牌实际尺寸
                 c.setPageSize((width_mm * mm, height_mm * mm))
 
-                # 添加正面
+                from bin.pdf_vector_text import draw_vector_text_on_canvas
+                is_landscape = bool(card_info.get('is_landscape', False))
+
+                # 添加正面（底图 + 矢量文字层）
                 c.drawImage(front_path, 0, 0, width=width_mm * mm, height=height_mm * mm)
+                draw_vector_text_on_canvas(
+                    c, card_info.get('front_vector_text'),
+                    0, 0, width_mm * mm, height_mm * mm,
+                    rotation_deg=90 if is_landscape else 0
+                )
                 c.showPage()
 
-                # 添加背面
+                # 添加背面（底图 + 矢量文字层）
                 c.drawImage(back_path, 0, 0, width=width_mm * mm, height=height_mm * mm)
+                draw_vector_text_on_canvas(
+                    c, card_info.get('back_vector_text'),
+                    0, 0, width_mm * mm, height_mm * mm,
+                    rotation_deg=-90 if is_landscape else 0
+                )
                 c.showPage()
 
         c.save()
@@ -665,6 +719,16 @@ class PNPExporter:
 
             c.drawImage(image_path, draw_x * mm, draw_y * mm, width=iw_mm * mm, height=ih_mm * mm)
 
+            from bin.pdf_vector_text import draw_vector_text_on_canvas
+            vec_payload = card_info.get('front_vector_text') if side == 'front' else card_info.get('back_vector_text')
+            is_landscape = bool(card_info.get('is_landscape', False))
+            rotation_deg = (90 if side == 'front' else -90) if is_landscape else 0
+            draw_vector_text_on_canvas(
+                c, vec_payload,
+                draw_x * mm, draw_y * mm, iw_mm * mm, ih_mm * mm,
+                rotation_deg=rotation_deg
+            )
+
             # 判断是否在边缘，只在边缘卡牌绘制外侧裁剪线（按实际卡牌尺寸绘制）
             is_left_edge = (col == 0)
             is_right_edge = (col == actual_cols - 1)
@@ -803,14 +867,17 @@ class PNPExporter:
                 card_number = card_info.get('card_number', '')
                 quantity = card_info.get('quantity', 1)
                 front_path = card_info['front_path']
-                back_path = card_info['back_path']
+                back_path = card_info.get('back_path')
                 card_name = card_info.get('card_name', 'Unknown')
 
                 # 读取图片并复制到内存
                 from PIL import Image as PILImage
-                with PILImage.open(front_path) as f_img, PILImage.open(back_path) as b_img:
+                with PILImage.open(front_path) as f_img:
                     front_img = f_img.copy()
-                    back_img = b_img.copy()
+                back_img = None
+                if back_path:
+                    with PILImage.open(back_path) as b_img:
+                        back_img = b_img.copy()
 
                 # 为每个副本生成文件
                 for copy_idx in range(quantity):
@@ -820,25 +887,25 @@ class PNPExporter:
                     front_filename = self._generate_image_filename(
                         prefix, card_number, copy_num, 'front', quantity
                     )
-                    back_filename = self._generate_image_filename(
-                        prefix, card_number, copy_num, 'back', quantity
-                    )
-
-                    # 保存图片
                     front_export_path = os.path.join(export_dir, front_filename)
-                    back_export_path = os.path.join(export_dir, back_filename)
-
                     front_img.save(front_export_path, 'PNG')
-                    back_img.save(back_export_path, 'PNG')
+                    exported_count += 1
 
-                    exported_count += 2
+                    if back_img is not None:
+                        back_filename = self._generate_image_filename(
+                            prefix, card_number, copy_num, 'back', quantity
+                        )
+                        back_export_path = os.path.join(export_dir, back_filename)
+                        back_img.save(back_export_path, 'PNG')
+                        exported_count += 1
+
                     self._add_log(f"  ✓ 导出 {card_name} 副本 {copy_num}/{quantity}")
 
             except Exception as e:
                 self._add_log(f"✗ 导出卡牌图片失败: {e}")
                 import traceback
                 self._add_log(f"  详细错误: {traceback.format_exc()}")
-                continue
+                raise
 
         self._add_log(f"图片导出完成，共导出 {exported_count} 个文件到: {export_dir}")
 
@@ -928,9 +995,13 @@ class PNPExporter:
             temp_dir = self._create_temp_directory()
 
             try:
-                # 2. 导出所有卡牌图片
+                # 2. 导出所有卡牌图片（仅图片导出模式跳过默认卡背；PDF模式启用矢量文字层）
                 self._add_log("开始导出卡牌图片...")
-                exported_cards = self._export_card_images(cards, temp_dir)
+                exported_cards = self._export_card_images(
+                    cards, temp_dir,
+                    skip_default_back=(mode == 'images'),
+                    use_vector_text=(mode in ('single_card', 'print_sheet'))
+                )
 
                 if not exported_cards:
                     raise ValueError("没有成功导出任何卡牌图片")
@@ -948,7 +1019,7 @@ class PNPExporter:
                     return {
                         'success': True,
                         'mode': 'images',
-                        'cards_exported': len(exported_cards),
+                        'cards_exported': sum(c['quantity'] for c in exported_cards),
                         'logs': self.logs.copy()
                     }
                 elif mode == 'single_card':
@@ -966,7 +1037,7 @@ class PNPExporter:
                     'success': True,
                     'mode': mode,
                     'output_path': output_path,
-                    'cards_exported': len(exported_cards),
+                    'cards_exported': sum(c['quantity'] for c in exported_cards),
                     'logs': self.logs.copy()
                 }
 

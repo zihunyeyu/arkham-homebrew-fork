@@ -2,11 +2,6 @@
 import sys
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
-sys.path.insert(0, SPECPATH)
-from build_frontend import prepare_frontend
-
-prepare_frontend()
-
 block_cipher = None
 
 # 收集所有子模块
@@ -137,12 +132,12 @@ app = BUNDLE(
     name='Arkham Card Maker.app',
     icon='favicon.icns',
     bundle_identifier='cn.xziying.cardmaker',
-    version='3.5.4',
+    version='3.5.3',
     info_plist={
         'NSPrincipalClass': 'NSApplication',
         'NSHighResolutionCapable': 'True',
-        'CFBundleShortVersionString': '3.5.4',
-        'CFBundleVersion': '3.5.4',
+        'CFBundleShortVersionString': '3.5.3',
+        'CFBundleVersion': '3.5.3',
         'NSHumanReadableCopyright': '© 2024 xziying',
         'LSMinimumSystemVersion': '10.13.0',
         'NSRequiresAquaSystemAppearance': 'False',

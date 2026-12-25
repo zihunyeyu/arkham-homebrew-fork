@@ -7,6 +7,9 @@ from typing import Union, Optional
 from PIL import Image, ImageEnhance
 from ResourceManager import FontManager, ImageManager
 from Card import Card
+from bin import core_print, photo_layout
+from bin import s1_agenda, s1_gala
+from bin.card_icons import chapter_two_enemy_slot
 from card_cdapter import CardAdapter
 
 # 缩略图裁剪区域定义（从 images.ts 转换而来）
@@ -44,6 +47,7 @@ CARD_TYPE_MAP = {
     "诡计卡": "treachery",
     "冒险参考卡": "scenario",
     "故事卡": "story",
+    "密钥卡": "key",
     "场景卡": "act",
     "密谋卡": "agenda",
 }
@@ -110,6 +114,11 @@ class CardCreator:
             padding值（默认20）
         """
         text_boundary = card_data.get('text_boundary')
+        if core_print.enabled(card_data) and card_data.get('type') == '调查员卡' and self.font_manager.lang == 'zh':
+            if 'padding' not in ((text_boundary or {}).get('flavor') or {}):
+                # Use the full notebook width for longer quotes to avoid an orphan.
+                if len(re.sub('<[^>]+>', '', card_data.get('flavor') or '')) >= 20:
+                    return 3
         if not text_boundary:
             return 20
 
@@ -200,45 +209,43 @@ class CardCreator:
             if dp is None:
                 return
 
-        card_type = card_data.get('type', '')
-
-        # 透明遭遇组的特殊处理
-        # if self.transparent_encounter:
-        #     if dp.size[1] > dp.size[0]:
-        #         dp = dp.rotate(90, expand=True)
-        #     card.paste_image(dp, (0, 0, card.width, card.height), 'cover')
-        #     return
-
-        # 常规贴底图逻辑
-        image_mode = self.image_mode
-        picture_layout = card_data.get('picture_layout', {})
-        if picture_layout.get('mode', 'auto') == 'custom':
-            image_mode = 3
-
-        # 如果图片尺寸与卡牌尺寸几乎一致，使用覆盖模式
-        if dp and abs(dp.size[0] - card.width) < 3 and abs(dp.size[1] - card.height) < 3:
-            image_mode = 1
-
-        print('image_mode', image_mode)
-
-        if image_mode == 1:
-            # 全覆盖模式
-            if card_type in ['调查员卡', '调查员卡背'] and dp.size[0] < dp.size[1]:
-                dp = dp.rotate(90, expand=True)
-            elif card_type in ['场景卡', '密谋卡', '场景卡-大画', '密谋卡-大画'] and dp.size[1] > dp.size[0]:
-                dp = dp.rotate(90, expand=True)
-
-            card.paste_image(dp, (0, 0, card.width, card.height), 'cover')
-        elif image_mode == 3:
-            # 自定义模式
-            paste_area = self._get_paste_area(card_type, card_data)
-            if card_type in ['调查员卡']:
-                paste_area = (0, 0, 1049, 739)
-            card.paste_image_with_transform(dp, paste_area, picture_layout)
+        regions = self.illustration_regions(card_data, dp.size, (card.width, card.height))
+        layout = card_data.get('picture_layout') or {}
+        if layout.get('mode') == 'custom' or self.image_mode == 3:
+            card.paste_image_with_transform(dp, regions['custom'], layout)
         else:
-            # 部分覆盖模式 - 根据卡牌类型确定粘贴区域
-            paste_area = self._get_paste_area(card_type, card_data)
-            card.paste_image(dp, paste_area, 'cover')
+            if regions['rotate']:
+                dp = dp.rotate(90, expand=True)
+            card.paste_image(dp, regions['auto'], 'cover')
+
+    def illustration_regions(self, data, size, canvas=None):
+        """供插画编辑器和最终渲染共用。偏移量以自定义粘贴区域的中心为原点。"""
+        kind = data.get('type')
+        if kind == '敌人卡' and str(data.get('art_version', '1.0')) == '1.0' and data.get('s1_variant') == 'inverted_enemy':
+            from bin.s1_inverted_enemy import ILLUSTRATION_AREA
+            return dict(auto=ILLUSTRATION_AREA, custom=ILLUSTRATION_AREA, rotate=False)
+        if data.get('s1_variant') and kind in ('敌人卡', '密谋卡-大画'):
+            from bin.s1_wide import illustration_area
+            area = illustration_area(data)
+            if area:
+                full = data.get('image_mode', self.image_mode) == 1
+                return dict(auto=(0, 0, 1049, 739) if full else area, custom=area,
+                            rotate=full and size[0] < size[1])
+        if kind == '遭遇小卡':
+            from bin.encounter_mini import region
+            area = region(data)
+            return dict(auto=area, custom=area, rotate=False)
+        if kind == '调查员小卡':
+            return dict(auto=(0, 0, 484, 744), custom=(0, 0, 484, 744), rotate=False)
+        landscape = kind in ('调查员卡', '调查员卡背', '异画-调查员', '异画-调查员背面', '场景卡', '密谋卡', '场景卡-大画', '密谋卡-大画')
+        width, height = canvas or ((1049, 739) if landscape else (739, 1049))
+        full = (0, 0, width, height)
+        area = self._get_paste_area(kind, data)
+        cover = (data.get('image_mode', self.image_mode) == 1 or
+                 (abs(size[0] - width) < 3 and abs(size[1] - height) < 3))
+        return dict(auto=full if cover else area,
+                    custom=full if kind == '调查员卡' else area,
+                    rotate=cover and landscape and size[0] < size[1])
 
     def _get_paste_area(self, card_type: str, card_data: dict) -> tuple:
         """
@@ -260,7 +267,8 @@ class CardCreator:
             '地点卡': (0, 80, 739, 562),
             '敌人卡': (0, 456, 739, 593),
             '诡计卡': (0, 0, 739, 605),
-            '技能卡': (0, 88, 739, 600),
+            '密钥卡': (0, 0, 739, 590),
+            '技能卡': (0, 84, 739, 608),  # 透明画窗从 y=85 开始，保留中心 y=388
             '事件卡': (0, 0, 739, 589),
             '支援卡': (0, 80, 739, 540),
             '故事卡': (0, 0, 739, 1049),  # 全覆盖
@@ -274,6 +282,10 @@ class CardCreator:
             '密谋卡-大画': (0, 0, 1049, 739),  # 全覆盖
         }
 
+        if card_type.startswith('异画-'):
+            from bin.anofelis_frames import PASTE_AREAS
+            if card_type in PASTE_AREAS:
+                return PASTE_AREAS[card_type]
         # 场景卡和密谋卡的特殊处理
         if card_type == '场景卡':
             return (1049 - 626, 0, 626, 739)
@@ -338,38 +350,19 @@ class CardCreator:
         """整合特性文本"""
         if traits is None:
             return ''
-        delimiter = '，'
-        if self.font_manager.lang not in ['zh', 'zh-CHT']:
+        delimiter = '、' if self.font_manager.lang == 'ja' else '，'
+        if self.font_manager.lang not in ['zh', 'zh-CHT', 'ja']:
             delimiter = '. '
 
         result = delimiter.join([self.font_manager.get_font_text(trait) for trait in traits])
-        if self.font_manager.lang not in ['zh', 'zh-CHT'] and result != '':
+        if self.font_manager.lang not in ['zh', 'zh-CHT', 'ja'] and result != '':
             result += '.'
         return result
 
-    def _sort_submit_icons(self, card_json: dict) -> dict:
-        """对卡牌JSON中的submit_icon按指定顺序排序"""
-        icon_order = {
-            "意志": 1,
-            "智力": 2,
-            "战力": 3,
-            "敏捷": 4,
-            "狂野": 5
-        }
-
-        result_json = card_json.copy()
-
-        if "submit_icon" in result_json and isinstance(result_json["submit_icon"], list):
-            result_json["submit_icon"] = sorted(
-                result_json["submit_icon"],
-                key=lambda x: icon_order.get(x, 999)
-            )
-
-        return result_json
-
     def _preprocessing_json(self, card_json: dict) -> dict:
         """预处理json信息"""
-        card_json['name'] = card_json.get('name', '')
+        # 投入图标与编辑器中的字符顺序一致，重复图标也保留原位。
+        card_json = card_json.copy()
         card_json['name'] = card_json.get('name', '')
         card_json['body'] = card_json.get('body', '')
         card_json['flavor'] = card_json.get('flavor', '')
@@ -377,8 +370,6 @@ class CardCreator:
 
         if card_json.get('class', '') == '守卫者':
             card_json['class'] = '守护者'
-
-        card_json = self._sort_submit_icons(card_json)
 
         if 'subclass' in card_json:
             subclass = card_json.get('subclass', [])
@@ -399,6 +390,8 @@ class CardCreator:
             card_json['level'] = -1
         if card_json['body'] != '':
             text = card_json['body']
+            if card_json.get('art_version') == '2.0' and self.font_manager.lang == 'zh':
+                text = core_print.zh_punctuation(text)
             text = text.replace('】。', '】<font name="加粗字体">\uff61</font>')
             text = text.replace('。】', '】<font name="加粗字体">\uff61</font>')
             text = re.sub(r'(?<!\n)<hr>', r'\n<hr>', text)
@@ -421,15 +414,14 @@ class CardCreator:
                     victory_text = f"复仇{card_json.get('vengeance')}。"
                 card_json['victory'] = victory_text
 
+        print_layout = card_json.pop('print_layout', None)
         text = json.dumps(card_json, ensure_ascii=False)
         text = text.replace('＜', '<').replace('＞', '>').replace('？', '?').replace('｛', '{').replace('｝', '}')
 
-        if 'card_back' in card_json and 'story' in card_json['card_back']:
-            story_text = card_json['card_back']['story']
-            story_text = story_text.replace('\n', '<lr>')
-            card_json['card_back']['story'] = story_text
-
-        return json.loads(text)
+        result = json.loads(text)
+        if print_layout:
+            result['print_layout'] = print_layout
+        return result
 
     def create_location_card(self, card_json: dict, picture_path: Union[str, Image.Image, None] = None) -> Card:
         """制作地点卡"""
@@ -442,9 +434,14 @@ class CardCreator:
             height=1049,
             font_manager=self.font_manager,
             image_manager=self.image_manager,
-            card_type='地点卡'
+            card_type='地点卡', art_version='1.0' if self._art_version_suffix(data) else '2.0',
+            title_fonts=data.get('title_fonts')
         )
 
+        panel = (card.art_version == '2.0' and data.get('victory_panel', True) is True
+                 and data.get('victory') is not None and data.get('location_type') == '已揭示'
+                 and not data.get('enemy_health') and not data.get('virtual')
+                 and not self.transparent_background)
         dp = self._open_picture(card_json, picture_path)
         is_enemy = bool(data.get('enemy_health', ''))
 
@@ -493,9 +490,23 @@ class CardCreator:
             # 5. 将所有部分用连字符'-'连接起来，生成最终的图片名称
             image_name = '-'.join(image_name_parts)
 
-            # 6. 调用图片管理器
-            # 无论逻辑多复杂，最终都只需要调用一次
-            card.paste_image(self.image_manager.get_image(image_name), (0, 0), 'contain')
+            frame = self.image_manager.get_image(image_name)
+            if frame is None and card.art_version == '2.0':
+                # 部分特殊版式没有独立的无遭遇或副标题素材。
+                frame = (self.image_manager.get_image(image_name.removesuffix('-无遭遇'))
+                         or self.image_manager.get_image(f'地点卡-{location_type}'))
+            card.paste_image(core_print.location_frame(frame, data), (0, 0), 'contain')
+
+            # 同一底框可供普通、副标题和无遭遇版本共用，不修改缓存中的第一季图片。
+            if card.art_version == '2.0':
+                side = 'revealed' if location_type == '已揭示' else 'unrevealed'
+                variant = ''
+                if is_enemy and side == 'revealed':
+                    variant = '-enemy'
+                elif is_virtual:
+                    variant = '-half-virtual' if is_virtual == '半' and side == 'revealed' else '-virtual'
+                strip = self.image_manager.get_image('location-card-victory-links-2.0' if panel else f'location-card-{side}{variant}-links-2.0')
+                card.paste_image(core_print.location_frame(strip, data, strip=True), (0, card.height - strip.height), 'contain')
 
         if self.transparent_encounter and dp:
             card.copy_circle_to_image(dp, (370, 518, 30), (370, 518, 30))
@@ -588,9 +599,10 @@ class CardCreator:
             card.set_number_value(position=(232, 132 + 480), text=attack, font_size=44)
             card.set_number_value(position=(508, 132 + 480), text=evade, font_size=44)
 
-        # 写胜利点
+        # 以印刷内框为准，中文胜利值保留句号的右侧字距。
+        card.victory_panel = panel
         card.draw_victory_points(
-            position=(675, 907),
+            position=(647, 962) if panel else (675, 907), font_size=32 if panel else 28,
             victory_value=data.get('victory')
         )
 
@@ -599,9 +611,19 @@ class CardCreator:
             card.set_location_icon(0, data['location_icon'])
         if 'location_link' in data and isinstance(data['location_link'], list):
             for i, link in enumerate(data['location_link']):
-                card.set_location_icon(i + 1, link)
+                if panel and i < 6:
+                    icon = self.image_manager.get_image(f'地点标识-{link}')
+                    card.paste_image(icon, (32 + 82 * i, 934, 69, 69), 'contain')
+                else:
+                    card.set_location_icon(i + 1, link)
 
         return card
+
+    @staticmethod
+    def _s1_combat_variant(data):
+        if str(data.get('art_version', '1.0')) == '1.0' and data.get('s1_variant') in ('blue', 'green', 'red'):
+            return data['s1_variant']
+        return ''
 
     def create_treachery_card(self, card_json: dict, picture_path: Union[str, Image.Image, None] = None) -> Card:
         """诡计卡"""
@@ -614,7 +636,8 @@ class CardCreator:
             height=1049,
             font_manager=self.font_manager,
             image_manager=self.image_manager,
-            card_type='诡计卡'
+            card_type='诡计卡', art_version=str(data.get('art_version', '1.0')),
+            title_fonts=data.get('title_fonts')
         )
 
         dp = self._open_picture(card_json, picture_path)
@@ -623,7 +646,9 @@ class CardCreator:
             # 贴底图
             self._paste_background_image(card, picture_path, data, dp)
             # 贴牌框
-            card.paste_image(self.image_manager.get_image(f'{data["type"]}'), (0, 0), 'contain')
+            variant = self._s1_combat_variant(data)
+            frame_name = f's1-combat-treachery-card-{variant}' if variant else data['type']
+            card.paste_image(self.image_manager.get_image(frame_name), (0, 0), 'contain')
 
         # 贴遭遇组
         if self.transparent_encounter and dp:
@@ -663,11 +688,17 @@ class CardCreator:
         body = self._tidy_body_flavor(data['body'], data['flavor'], flavor_padding=self._get_flavor_padding(data))
 
         # 写正文和风味
+        score = data.get('victory')
+        bottom = 1010
+        if str(data.get('art_version', '1.0')) == '1.0':
+            score = data.get('victory_text') or score
+            if score is not None:
+                bottom = 954 - 30 * str(score).replace('<br>', '\n').count('\n')
         card.draw_text(
             text=body,
             vertices=[
-                (38, 700), (704, 700), (704, 984),
-                (523, 1010), (216, 1010), (38, 984)
+                (38, 700), (704, 700), (704, bottom - 26),
+                (523, bottom), (216, bottom), (38, bottom - 26)
             ],
             default_font_name='正文字体',
             default_size=32,
@@ -678,7 +709,7 @@ class CardCreator:
         # 画胜利点
         card.draw_victory_points(
             position=(378, 980),
-            victory_value=data.get('victory')
+            victory_value=score
         )
 
         return card
@@ -688,14 +719,25 @@ class CardCreator:
         data = card_json
         if 'msg' in data and data['msg'] != '':
             raise ValueError(data['msg'])
+        if str(data.get('art_version', '1.0')) == '1.0':
+            if data.get('s1_variant') == 'wide_enemy':
+                from bin.s1_wide import create_wide
+                return create_wide(self, data, picture_path)
+            if data.get('s1_variant') == 'inverted_enemy':
+                from bin.s1_inverted_enemy import create_inverted_enemy
+                return create_inverted_enemy(self, data, picture_path)
+        variant = self._s1_combat_variant(data)
 
         card = Card(
             width=739,
             height=1049,
             font_manager=self.font_manager,
             image_manager=self.image_manager,
-            card_type='敌人卡'
+            card_type='敌人卡', art_version=str(data.get('art_version', '1.0')),
+            title_fonts=data.get('title_fonts')
         )
+        card.enemy_slot = chapter_two_enemy_slot(data)
+        card.enemy_icon_horizontal = bool(card.enemy_slot)
 
         dp = self._open_picture(card_json, picture_path)
 
@@ -709,15 +751,37 @@ class CardCreator:
                 ui_name += '-副标题'
             if not data.get('encounter_group', ''):
                 ui_name += '-无遭遇'
-            card.paste_image(self.image_manager.get_image(ui_name), (0, 0))
+            if variant:
+                suffix = '-subtitle' if data.get('subtitle') else ''
+                frame = self.image_manager.get_image(f's1-combat-enemy-card{suffix}-{variant}')
+                if not data.get('encounter_group'):
+                    # Keep the original no-encounter triangle when editing a blank variant.
+                    from PIL import ImageOps, ImageFilter, ImageDraw
+                    frame = frame.copy()
+                    badge_box = (305, 527, 431, 606)
+                    badge = self.image_manager.get_image(ui_name).crop(badge_box)
+                    white = frame.getpixel((368, 500))[:3]
+                    badge = ImageOps.colorize(badge.convert('L'), '#110e08', white, whitepoint=220)
+                    mask = Image.new('L', badge.size)
+                    ImageDraw.Draw(mask).ellipse((0, 0, 126, 126), fill=255)
+                    frame.paste(badge, badge_box, mask.filter(ImageFilter.GaussianBlur(2)))
+            else:
+                frame = self.image_manager.get_image(ui_name)
+            if card.enemy_slot:
+                from bin.chapter_two_enemy import frame as straight_frame
+                frame = straight_frame(frame, self.image_manager.get_image('弱点-敌人卡-遭遇'),
+                                       victory=data.get('victory') is not None,
+                                       label_offset=6 if self.font_manager.lang == 'zh' else 0)
+            card.paste_image(frame, (0, 0))
 
         # 贴遭遇组
         if self.transparent_encounter and dp:
-            card.copy_circle_to_image(dp, (370, 570, 32), (370, 570, 32))
+            socket = (*card.enemy_slot['center'], 32) if card.enemy_slot else (370, 570, 32)
+            card.copy_circle_to_image(dp, socket, socket)
 
         # 写卡牌类型字体
         card.draw_centered_text(
-            position=(364, 617),
+            position=(369, 590) if card.enemy_slot else (364, 617),
             text=self.font_manager.get_font_text("敌人"),
             font_name="卡牌类型字体",
             font_size=24,
@@ -730,7 +794,8 @@ class CardCreator:
             text=data['name'],
             font_name="标题字体",
             font_size=48,
-            font_color=(0, 0, 0)
+            font_color=(0, 0, 0),
+            max_length=438 if data.get('playing_badge') else None
         )
 
         # 写副标题
@@ -756,34 +821,31 @@ class CardCreator:
         body = self._tidy_body_flavor(data['body'], data['flavor'], flavor_padding=self._get_flavor_padding(data))
 
         # 写胜利点数和正文
-        if data.get('victory') is not None:
+        score = data.get('victory')
+        if str(data.get('art_version', '1.0')) == '1.0':
+            score = data.get('victory_text') or score
+        if score is not None:
+            printed_slot = card.enemy_slot and self.font_manager.lang == 'zh'
             card.draw_victory_points(
-                position=(380, 512),
-                victory_value=data.get('victory')
+                position=(650, 584 if printed_slot else 580) if card.enemy_slot else (380, 512),
+                font_size=31 if printed_slot else 28,
+                victory_value=score
             )
-            card.draw_text(
-                text=body,
-                vertices=[
-                    (90, 234), (645, 234), (716, 270), (716, 458),
-                    (538, 510), (190, 510), (20, 458), (20, 270)
-                ],
-                default_font_name='正文字体',
-                default_size=32,
-                padding=15,
-                draw_virtual_box=False,
-                boundary_offset=self._get_text_boundary_offset(data, 'body'))
-        else:
-            card.draw_text(
-                text=body,
-                vertices=[
-                    (90, 234), (645, 234), (716, 270), (716, 458),
-                    (538, 540), (190, 540), (20, 458), (20, 270)
-                ],
-                default_font_name='正文字体',
-                default_size=32,
-                padding=15,
-                draw_virtual_box=False,
-                boundary_offset=self._get_text_boundary_offset(data, 'body'))
+        bottom = 510 if card.enemy_slot or score is not None else 540
+        if not card.enemy_slot and score is not None:
+            bottom -= 28 * str(score).replace('<br>', '\n').count('\n')
+        margin = {'blue': 67, 'green': 47, 'red': 60}.get(variant, 20)
+        card.draw_text(
+            text=body,
+            vertices=[
+                (90, 234), (645, 234), (736 - margin, 270), (736 - margin, 458),
+                (538, bottom), (190, bottom), (margin, 458), (margin, 270)
+            ],
+            default_font_name='正文字体',
+            default_size=32,
+            padding=15,
+            draw_virtual_box=False,
+            boundary_offset=self._get_text_boundary_offset(data, 'body'))
 
         # 画生命值恐惧值
         health = data.get('enemy_damage', 0) if isinstance(data.get('enemy_damage'), int) else 0
@@ -812,7 +874,8 @@ class CardCreator:
             height=1049,
             font_manager=self.font_manager,
             image_manager=self.image_manager,
-            card_type='升级卡'
+            card_type='升级卡',
+            title_fonts=data.get('title_fonts')
         )
 
         # 贴牌框
@@ -860,7 +923,9 @@ class CardCreator:
             font_manager=self.font_manager,
             image_manager=self.image_manager,
             card_type=data['type'],
-            card_class=data['class']
+            card_class=data['class'],
+            core_print=core_print.enabled(data), print_layout=data.get('print_layout'),
+            title_fonts=data.get('title_fonts')
         )
         card.art_version = '1.0' if self._art_version_suffix(data) == '-1.0' else '2.0'
 
@@ -905,7 +970,7 @@ class CardCreator:
                                 (0, 0, 0), max_length=620, debug_line=False)
 
         if 'cost' in data and isinstance(data['cost'], int):
-            card.set_card_cost(data['cost'])
+            card.set_card_cost(data['cost'], level=data.get('level', -1))
 
         card.draw_text(
             body,
@@ -920,10 +985,11 @@ class CardCreator:
             # 贴底图
             self._paste_background_image(card, None, data, dp)
 
-        if 'subtitle' in data and data['subtitle'] != '':
-            card.paste_image(self.image_manager.get_image(f'{data["class"]}-{data["type"]}-副标题'), (0, 0), 'contain')
-        else:
-            card.paste_image(self.image_manager.get_image(f'{data["class"]}-{data["type"]}'), (0, 0), 'contain')
+        name = f'{data["class"]}-{data["type"]}'
+        if data.get('subtitle'):
+            name += '-副标题'
+        frame = self.image_manager.get_image(name)
+        card.paste_image(core_print.support_frame(frame) if card.art_version == '2.0' else frame, (0, 0), 'contain')
 
         card.draw_centered_text((76, 131), self.font_manager.get_font_text("支援"), "卡牌类型字体", 22, (0, 0, 0),
                                 max_length=None, debug_line=False)
@@ -940,11 +1006,13 @@ class CardCreator:
                                 (0, 0, 0), max_length=700, debug_line=False)
 
         if 'cost' in data and isinstance(data['cost'], int):
-            card.set_card_cost(data['cost'])
+            card.set_card_cost(data['cost'], level=data.get('level', -1))
         vertices = [(19, 658), (718, 658), (718, 908), (290, 908), (73, 950), (19, 950)]
-        if data.get('flavor') or self.font_manager.lang not in ['zh', 'zh-CHT']:
+        if data.get('flavor') or self.font_manager.lang not in ['zh', 'zh-CHT', 'ja']:
             vertices = [(19, 658), (718, 658), (718, 920), (19, 920)]
 
+        if card.art_version == '2.0':
+            vertices = core_print.support_text_box(data)
         card.draw_text(body, vertices=vertices,
                        default_font_name='正文字体', default_size=32, padding=15, draw_virtual_box=False,
                        boundary_offset=self._get_text_boundary_offset(data, 'body'))
@@ -1084,29 +1152,35 @@ class CardCreator:
         card.set_number_value((232, 136), attack, 44)
         card.set_number_value((508, 136), evade, 44)
 
-    def build_investigators_card_back_test(self, card_back: dict) -> str:
-        """构建调查员卡背文本"""
-        test_text = ""
-        if 'size' in card_back and card_back['size'] > 0:
-            test_text += f"【{self.font_manager.get_font_text('牌库卡牌张数')}】" \
-                         f"{self.font_manager.get_font_text('：')}" \
-                         f"{card_back['size']}" \
-                         f"{self.font_manager.get_font_text('。')}\n"
-        if 'option' in card_back and card_back['option']:
-            option_text = '，'.join(card_back['option']) + '。' if \
-                isinstance(card_back['option'], list) else card_back['option']
-            test_text += f"【{self.font_manager.get_font_text('牌库构筑选项')}】" \
-                         f"{self.font_manager.get_font_text('：')}" \
-                         f"{option_text}\n"
-        if 'requirement' in card_back and card_back['requirement'] != '':
-            test_text += f"【{self.font_manager.get_font_text('牌库构筑需求')}】" \
-                         f"({self.font_manager.get_font_text('不计入卡牌张数')})" \
-                         f"{self.font_manager.get_font_text('：')}" \
-                         f"{card_back['requirement']}" \
-                         f"{self.font_manager.get_font_text('。')}\n"
-        if 'other' in card_back and card_back['other'] != '':
-            test_text += card_back['other'] + '\n'
-        return test_text
+    def build_investigators_card_back_test(self, card_back: dict, *, end_requirement=True) -> str:
+        """Build the deckbuilding text in the saved order for rendering or export."""
+        sections = {}
+        localize = self.font_manager.get_font_text
+        colon = localize('：')
+        if (size := card_back.get('size') or 0) > 0:
+            sections['size'] = f"【{localize('牌库卡牌张数')}】{colon}{size}{localize('。')}"
+        option = card_back.get('option')
+        if isinstance(option, list):
+            options = [item for item in option if isinstance(item, str) and item.strip()]
+            option = '，'.join(options) + '。' if options else ''
+        if isinstance(option, str) and option.strip():
+            sections['option'] = f"【{localize('牌库构筑选项')}】{colon}{option}"
+        requirement = card_back.get('requirement')
+        if isinstance(requirement, str) and requirement.strip():
+            end = localize('。') if end_requirement else ''
+            sections['requirement'] = (
+                f"【{localize('牌库构筑需求')}】({localize('不计入卡牌张数')}){colon}{requirement}{end}"
+            )
+        other = card_back.get('other')
+        if isinstance(other, str) and other.strip():
+            sections['other'] = other
+
+        requested = card_back.get('section_order')
+        order = dict.fromkeys(
+            key for key in requested if isinstance(key, str) and key in sections
+        ) if isinstance(requested, list) else {}
+        order.update(dict.fromkeys(sections))
+        return ''.join(sections[key] + '\n' for key in order)
 
     def create_investigators_card_back(self, card_json: dict,
                                        picture_path: Union[str, Image.Image, None] = None) -> Card:
@@ -1126,14 +1200,17 @@ class CardCreator:
                 "story": ""
             }
 
-        card_back = data['card_back']
+        card_back = data['card_back'].copy()
         card = Card(
             width=1049, height=739,
             font_manager=self.font_manager,
             image_manager=self.image_manager,
             card_type='调查员卡',
+            art_version=str(data.get('art_version', '1.0')),
             is_back=True,
-            card_class=data['class']
+            card_class=data['class'],
+            core_print=core_print.enabled(data), print_layout=data.get('print_layout'),
+            title_fonts=data.get('title_fonts')
         )
 
         dp = self._open_picture(card_json, picture_path)
@@ -1156,26 +1233,7 @@ class CardCreator:
         if card_json['body'] is not None and card_json['body'] != '':
             card_back['other'] = card_json['body']
 
-        test_text = ""
-        if 'size' in card_back and card_back['size'] > 0:
-            test_text += f"【{self.font_manager.get_font_text('牌库卡牌张数')}】" \
-                         f"{self.font_manager.get_font_text('：')}" \
-                         f"{card_back['size']}" \
-                         f"{self.font_manager.get_font_text('。')}\n"
-        if 'option' in card_back and card_back['option']:
-            option_text = '，'.join(card_back['option']) + '。' if \
-                isinstance(card_back['option'], list) else card_back['option']
-            test_text += f"【{self.font_manager.get_font_text('牌库构筑选项')}】" \
-                         f"{self.font_manager.get_font_text('：')}" \
-                         f"{option_text}\n"
-        if 'requirement' in card_back and card_back['requirement'] != '':
-            test_text += f"【{self.font_manager.get_font_text('牌库构筑需求')}】" \
-                         f"({self.font_manager.get_font_text('不计入卡牌张数')})" \
-                         f"{self.font_manager.get_font_text('：')}" \
-                         f"{card_back['requirement']}" \
-                         f"\n"
-        if 'other' in card_back and card_back['other'] != '':
-            test_text += card_back['other'] + '\n'
+        test_text = self.build_investigators_card_back_test(card_back, end_requirement=False)
         if 'story' in card_back and card_back['story'] != '':
             test_text = self._tidy_body_flavor(test_text, card_back['story'], align='left',
                                                flavor_padding=self._get_flavor_padding(data))
@@ -1191,6 +1249,10 @@ class CardCreator:
         }
         vertices = vertices_map.get(data['class'], vertices_map['潜修者'])
 
+        if data.get('art_version') == '2.0' and self.font_manager.lang == 'zh':
+            if core_print.enabled(data):
+                test_text = test_text.replace('牌库构筑', '牌库构建').replace('不计入卡牌张数', '不计入牌库卡牌张数')
+            test_text = core_print.zh_punctuation(test_text)
         card.draw_text(test_text, vertices=vertices, default_font_name='正文字体', default_size=32,
                        padding=15, draw_virtual_box=False,
                        boundary_offset=self._get_text_boundary_offset(data, 'body'))
@@ -1210,7 +1272,10 @@ class CardCreator:
             font_manager=self.font_manager,
             image_manager=self.image_manager,
             card_type='调查员卡',
-            card_class=data['class']
+            art_version=str(data.get('art_version', '1.0')),
+            card_class=data['class'],
+            core_print=core_print.enabled(data), print_layout=data.get('print_layout'),
+            title_fonts=data.get('title_fonts')
         )
 
         dp = self._open_picture(card_json, picture_path)
@@ -1240,14 +1305,14 @@ class CardCreator:
                                         max_length=None, debug_line=False)
 
         traits = self._integrate_traits_text(data.get('traits', []))
-        card.draw_centered_text((810, 160), traits, "特性字体", 32, (0, 0, 0),
-                                max_length=400, debug_line=False)
 
         body = self._tidy_body_flavor(data['body'], data['flavor'], flavor_padding=self._get_flavor_padding(data))
         card.draw_text(body, vertices=[(596, 178), (1016, 178),
                                        (1016, 600), (596, 600)],
                        default_font_name='正文字体', default_size=32, padding=10, draw_virtual_box=False,
                        boundary_offset=self._get_text_boundary_offset(data, 'body'))
+        card.draw_centered_text((810, 160), traits, "特性字体", 32, (0, 0, 0),
+                                max_length=400, debug_line=False)
 
         health = data.get('health', 0) if isinstance(data.get('health'), int) else 0
         horror = data.get('horror', 0) if isinstance(data.get('horror'), int) else 0
@@ -1279,15 +1344,23 @@ class CardCreator:
     def _create_player_card_base(self, data, picture_path):
         """创建玩家卡基础结构"""
         if data['type'] == '技能卡':
-            card = Card(739, 1049, self.font_manager, self.image_manager, data['type'], data['class'])
+            card = Card(739, 1049, self.font_manager, self.image_manager, data['type'], data['class'],
+                        core_print=core_print.enabled(data), print_layout=data.get('print_layout'),
+                        title_fonts=data.get('title_fonts'))
             self._setup_skill_card_base(card, data, picture_path)
         elif data['type'] == '事件卡':
-            card = Card(739, 1046, self.font_manager, self.image_manager, data['type'], data['class'])
+            card = Card(739, 1049, self.font_manager, self.image_manager, data['type'], data['class'],
+                        core_print=core_print.enabled(data), print_layout=data.get('print_layout'),
+                        title_fonts=data.get('title_fonts'))
             self._setup_event_card_base(card, data, picture_path)
         elif data['type'] == '支援卡':
-            card = Card(739, 1049, self.font_manager, self.image_manager, data['type'], data['class'])
+            card = Card(739, 1049, self.font_manager, self.image_manager, data['type'], data['class'],
+                        core_print=core_print.enabled(data), print_layout=data.get('print_layout'),
+                        art_version='2.0' if data.get('art_version') == '2.0' else '1.0',
+                        title_fonts=data.get('title_fonts'))
             self._setup_support_card_base(card, data, picture_path)
 
+        card.art_version = str(data.get("art_version", "1.0"))
         return card
 
     def _setup_skill_card_base(self, card, data, picture_path):
@@ -1299,7 +1372,10 @@ class CardCreator:
             self._paste_background_image(card, picture_path, data, dp)
 
         frame_suffix = self._art_version_suffix(data)
-        card.paste_image(self.image_manager.get_image(f'{data["type"]}-{data["class"]}{frame_suffix}'), (0, 0), 'contain')
+        frame = self.image_manager.get_image(f'{data["type"]}-{data["class"]}{frame_suffix}')
+        if not frame_suffix:
+            frame = core_print.player_frame(frame, data['type'], data['class'])
+        card.paste_image(frame, (0, 0), 'contain')
         card.draw_centered_text((73, 134), self.font_manager.get_font_text("技能"), "卡牌类型字体", 22, (0, 0, 0),
                                 max_length=None, debug_line=False)
 
@@ -1312,7 +1388,10 @@ class CardCreator:
             self._paste_background_image(card, picture_path, data, dp)
 
         frame_suffix = self._art_version_suffix(data)
-        card.paste_image(self.image_manager.get_image(f'{data["type"]}-{data["class"]}{frame_suffix}'), (0, 0), 'contain')
+        frame = self.image_manager.get_image(f'{data["type"]}-{data["class"]}{frame_suffix}')
+        if not frame_suffix:
+            frame = core_print.player_frame(frame, data['type'], data['class'])
+        card.paste_image(frame, (0, 0), 'contain')
         card.draw_centered_text((73, 134), self.font_manager.get_font_text("事件"), "卡牌类型字体", 22, (0, 0, 0),
                                 max_length=None, debug_line=False)
 
@@ -1329,7 +1408,15 @@ class CardCreator:
             frame_name += '-副标题'
 
         transparency_list = [(690, 50, 46)] if self.transparent_encounter else None
-        card.paste_image(self.image_manager.get_image(frame_name), (0, 0), 'contain', transparency_list)
+        frame = self.image_manager.get_image(frame_name)
+        header_slug = s1_gala.faction_asset_header(data)
+        if header_slug:
+            header = self.image_manager.get_image(f's1-story-asset-header-{header_slug}')
+            if header is not None:
+                frame = frame.copy()
+                frame.alpha_composite(header, (0, 0))
+        card.paste_image(core_print.support_frame(frame) if card.art_version == '2.0' else frame,
+                         (0, 0), 'contain', transparency_list)
         card.draw_centered_text((73, 134), self.font_manager.get_font_text("支援"), "卡牌类型字体", 22, (0, 0, 0),
                                 max_length=None, debug_line=False)
 
@@ -1341,12 +1428,16 @@ class CardCreator:
             for icon in data['submit_icon']:
                 card.add_submit_icon(icon)
 
+        # 旧稿按独立的奖励关键词识别，手动关闭优先。定制和入梦保留自己的费用标记。
+        if data['type'] == '支援卡' and card.art_version == '2.0':
+            keyword = (data.get('body') or '').strip().partition('\n')[0].strip()
+            card.reward_card = (data.get('reward_card', keyword in ('奖励。', '獎勵。', 'Reward.')) is True
+                                and data.get('cost') != -5 and data.get('level') != -2)
+
         # 画等级
         level = data.get('level', -1)
-        if isinstance(level, int):
-            card.set_card_level(level)
-        else:
-            card.set_card_level(-1)
+        if data['type'] == '技能卡' or data.get('cost') != -5 or level == -2:
+            card.set_card_level(level if isinstance(level, int) else -1)
 
         traits = self._integrate_traits_text(data.get('traits', []))
         body = self._tidy_body_flavor(data['body'], data['flavor'], flavor_padding=self._get_flavor_padding(data))
@@ -1365,10 +1456,11 @@ class CardCreator:
     def _setup_skill_card_content(self, card, data, traits, body):
         """设置技能卡内容"""
         is_legacy = self._art_version_suffix(data) == '-1.0'
-        card.draw_left_text((140, 30), data['name'], "标题字体", 48, (0, 0, 0),
+        y, size, name = 30, 48, data['name']
+        if not is_legacy and self.font_manager.lang == 'zh':
+            y, size = core_print.title_geometry(data['type'], data['class'])
+        card.draw_left_text((140, y), name, "标题字体", size, (0, 0, 0),
                             max_length=580 if is_legacy else 480, debug_line=False)
-        card.draw_centered_text((368, 707), traits, "特性字体", 32, (0, 0, 0),
-                                max_length=580, debug_line=False)
         if is_legacy:
             vertices = [(75, 725), (682, 725), (692, 770), (704, 838), (701, 914), (679, 995),
                         (74, 995), (91, 920), (96, 844)]
@@ -1388,6 +1480,8 @@ class CardCreator:
             vertices=vertices,
             default_font_name='正文字体', default_size=32, padding=15, draw_virtual_box=False,
             boundary_offset=self._get_text_boundary_offset(data, 'body'))
+        card.draw_centered_text((368, 707), traits, "特性字体", 32, (0, 0, 0),
+                                max_length=580, debug_line=False)
         card.draw_victory_points(
             position=(378, 973),
             victory_value=data.get('victory')
@@ -1396,7 +1490,11 @@ class CardCreator:
     def _setup_event_card_content(self, card, data, traits, body):
         """设置事件卡内容"""
         offset = {'潜修者': -3, '守护者': -1, '生存者': -1, '中立': -3}.get(data.get('class', ''), 0)
-        card.draw_centered_text((370, 621 + offset), data['name'], "标题字体", 48, (0, 0, 0),
+        size = 48
+        if card.art_version == '2.0' and self.font_manager.lang == 'zh':
+            dy, size = core_print.title_geometry(data['type'], data['class'])
+            offset += dy
+        card.draw_centered_text((370, 621 + offset), data['name'], "标题字体", size, (0, 0, 0),
                                 max_length=600, debug_line=False)
         card.draw_centered_text((368, 675), traits, "特性字体", 32, (0, 0, 0),
                                 max_length=620, debug_line=False)
@@ -1413,7 +1511,7 @@ class CardCreator:
             boundary_offset=self._get_text_boundary_offset(data, 'body'))
 
         if 'cost' in data and isinstance(data['cost'], int):
-            card.set_card_cost(data['cost'])
+            card.set_card_cost(data['cost'], level=data.get('level', -1))
 
         card.draw_victory_points(
             position=(378, 960),
@@ -1433,24 +1531,43 @@ class CardCreator:
             name_offset = -40
             max_length = 420
 
-        card.draw_centered_text((375 + name_offset, 46), data['name'], "标题字体", 48, (0, 0, 0),
+        y, size = 46, 48
+        if card.art_version == '2.0' and self.font_manager.lang == 'zh':
+            y, size = core_print.title_geometry(data['type'], data['class'])
+        printed_ally = (card.art_version == '2.0' and self.font_manager.lang == 'zh'
+                        and data.get('class') == '中立'
+                        and (data.get('encounter_group') or data.get('reward_card'))
+                        and not subclass)
+        if printed_ally:
+            y, name_offset = 44, -6
+        elif s1_gala.faction_asset_header(data):
+            name_offset = -25
+            max_length = 430
+        card.draw_centered_text((375 + name_offset, y), data['name'], "标题字体", size, (0, 0, 0),
                                 max_length=max_length, debug_line=False)
 
         if 'subtitle' in data and data['subtitle'] != '':
-            card.draw_centered_text((378, 98), data['subtitle'], "副标题字体", 31, (0, 0, 0),
-                                    max_length=340, debug_line=False)
+            sub_x = 372 if printed_ally else (356 if s1_gala.faction_asset_header(data) else 378)
+            sub_max = 310 if s1_gala.faction_asset_header(data) else 340
+            card.draw_centered_text((sub_x, 95 if printed_ally else 98),
+                                    data['subtitle'], "副标题字体", 27 if printed_ally else 31, (0, 0, 0),
+                                    max_length=sub_max, debug_line=False)
 
         card.draw_centered_text((375, 642), traits, "特性字体", 32, (0, 0, 0),
                                 max_length=700, debug_line=False)
         vertices = [(19, 658), (718, 658), (718, 908), (290, 908), (73, 950), (19, 950)]
-        if data.get('flavor') or self.font_manager.lang not in ['zh', 'zh-CHT']:
+        if data.get('flavor') or self.font_manager.lang not in ['zh', 'zh-CHT', 'ja']:
             vertices = [(19, 658), (718, 658), (718, 920), (19, 920)]
-        card.draw_text(body, vertices=vertices, default_font_name='正文字体', default_size=32, padding=15,
-                       draw_virtual_box=False,
-                       boundary_offset=self._get_text_boundary_offset(data, 'body'))
+        if card.art_version == '2.0':
+            vertices = core_print.support_text_box(data)
+        lines = data.get('_support_lines')
+        if not lines or not core_print.draw_support_lines(card, lines):
+            card.draw_text(body, vertices=vertices, default_font_name='正文字体', default_size=32, padding=15,
+                           draw_virtual_box=False,
+                           boundary_offset=self._get_text_boundary_offset(data, 'body'))
 
         if 'cost' in data and isinstance(data['cost'], int):
-            card.set_card_cost(data['cost'])
+            card.set_card_cost(data['cost'], level=data.get('level', -1))
 
         if 'slots' in data and isinstance(data['slots'], str):
             card.add_slots(data['slots'])
@@ -1479,7 +1596,13 @@ class CardCreator:
         if 'type' not in data or data['type'] not in ['场景卡-大画', '密谋卡-大画']:
             raise ValueError('卡牌类型错误')
 
-        card = Card(1049, 739, self.font_manager, self.image_manager, data['type'])
+        if data.get('s1_variant') and data['type'] == '密谋卡-大画':
+            from bin.s1_wide import illustration_area, create_wide
+            if illustration_area(data):
+                return create_wide(self, data, picture_path)
+
+        card = Card(1049, 739, self.font_manager, self.image_manager, data['type'],
+                    title_fonts=data.get('title_fonts'))
         dp = self._open_picture(card_json, picture_path)
 
         # 贴底图
@@ -1519,7 +1642,8 @@ class CardCreator:
 
         mirror = data.get('mirror')
 
-        card = Card(1049, 739, self.font_manager, self.image_manager, data['type'], is_mirror=mirror)
+        card = Card(1049, 739, self.font_manager, self.image_manager, data['type'], is_mirror=mirror,
+                    title_fonts=data.get('title_fonts'))
         dp = self._open_picture(card_json, picture_path)
 
         # 贴底图
@@ -1531,10 +1655,10 @@ class CardCreator:
         if data['type'] != '场景卡':
             encounter_list = [[(520, 636, 44), (500, 630, 44)], [(288 + 473, 76, 34), (288 + 473, 76, 34)]]
 
-        if mirror:
-            card.paste_image(self.image_manager.get_image(f'{data["type"]}-镜像'), (0, 0), 'contain')
-        else:
-            card.paste_image(self.image_manager.get_image(f'{data["type"]}'), (0, 0), 'contain')
+        frame = self.image_manager.get_image(data['type'] + ('-镜像' if mirror else ''))
+        style = s1_agenda.variant(data)
+        frame = s1_agenda.decorate(frame, self.image_manager, style, mirror=mirror)
+        card.paste_image(core_print.agenda_frame(frame, data, mirror=mirror), (0, 0), 'contain')
 
         # 贴遭遇组
         if self.transparent_encounter and dp:
@@ -1567,7 +1691,7 @@ class CardCreator:
         else:
             title_x = 280 if data['type'] == '场景卡' else 740
         card.draw_centered_text((title_x, 140), data['name'], "标题字体", 48, (0, 0, 0),
-                                max_length=520, debug_line=False)
+                                max_length=384 if style else 520, debug_line=False)
 
         if mirror:
             offset_x = 12
@@ -1615,14 +1739,18 @@ class CardCreator:
         if 'type' not in data or data['type'] not in ['场景卡', '密谋卡']:
             raise ValueError('卡牌类型错误')
 
-        card = Card(1049, 739, self.font_manager, self.image_manager, data['type'], is_back=True)
+        card = Card(1049, 739, self.font_manager, self.image_manager, data['type'], is_back=True,
+                    title_fonts=data.get('title_fonts'))
         dp = self._open_picture(card_json, picture_path)
 
         # 贴底图
         if self.transparent_encounter and dp:
             self._paste_background_image(card, picture_path, data, dp)
 
-        card.paste_image(self.image_manager.get_image(f'{data["type"]}-卡背'), (0, 0), 'contain')
+        frame = self.image_manager.get_image(data['type'] + '-卡背')
+        style = s1_agenda.variant(data, back=True)
+        frame = s1_agenda.decorate(frame, self.image_manager, style, back=True)
+        card.paste_image(core_print.agenda_frame(frame, data, back=True), (0, 0), 'contain')
 
         # 贴遭遇组
         if self.transparent_encounter and dp:
@@ -1632,7 +1760,7 @@ class CardCreator:
         small_words = self.font_manager.get_font_text('场景') if data['type'] == '场景卡' \
             else self.font_manager.get_font_text('密谋')
         small_words = small_words.upper()
-        if self.font_manager.lang not in ['zh', 'zh-CHT'] and data['type'] != '场景卡':
+        if self.font_manager.lang not in ['zh', 'zh-CHT', 'ja'] and data['type'] != '场景卡':
             font_size = 21
             if self.font_manager.lang == 'pl':
                 font_size -= 4
@@ -1646,12 +1774,13 @@ class CardCreator:
                                     max_length=None, debug_line=False)
 
         # 写标题
-        if self.font_manager.lang in ['zh', 'zh-CHT']:
+        if self.font_manager.lang in ['zh', 'zh-CHT', 'ja']:
             card.draw_centered_text((98, 422), data['name'], "标题字体", 48, (0, 0, 0), vertical=True,
                                     max_length=None, debug_line=False)
             pass
         else:
-            title = Card(450, 100, self.font_manager, self.image_manager)
+            title = Card(450, 100, self.font_manager, self.image_manager,
+                         title_fonts=data.get('title_fonts'))
             title.draw_centered_text((225, 50), data['name'], "标题字体", 48, (0, 0, 0),
                                      max_length=None, debug_line=False)
             title_img = title.image.rotate(90, expand=True)
@@ -1660,10 +1789,9 @@ class CardCreator:
         # 写正文
         body = self._tidy_body_flavor(data['body'], data['flavor'], flavor_type=1, align='left', quote=True,
                                       flavor_padding=self._get_flavor_padding(data))
-        offset = -8
         card.draw_text(
             body,
-            vertices=[(210 + offset, 67), (977 + offset, 67), (977 + offset, 672), (210 + offset, 672)],
+            vertices=s1_agenda.back_text_area(style),
             default_font_name='正文字体', default_size=32, padding=15, draw_virtual_box=False,
             boundary_offset=self._get_text_boundary_offset(data, 'body'))
 
@@ -1683,13 +1811,17 @@ class CardCreator:
         if 'type' not in data or data['type'] != '故事卡':
             raise ValueError('卡牌类型错误')
 
-        card = Card(739, 1049, self.font_manager, self.image_manager, data['type'], is_back=True)
+        card = Card(739, 1049, self.font_manager, self.image_manager, data['type'],
+                    art_version='1.0' if self._art_version_suffix(data) else '2.0', is_back=True,
+                    title_fonts=data.get('title_fonts'))
         dp = self._open_picture(card_json, picture_path)
 
         if not self.transparent_background:
             # 贴底图
             self._paste_background_image(card, picture_path, data, dp)
-            card.paste_image(self.image_manager.get_image(f'{data["type"]}'), (0, 0), 'contain')
+            variant = s1_gala.story_variant(data)
+            frame_name = f's1-story-card-{variant}' if variant else f'{data["type"]}'
+            card.paste_image(self.image_manager.get_image(frame_name), (0, 0), 'contain')
 
         # 贴遭遇组
         if self.transparent_encounter and dp:
@@ -1700,9 +1832,17 @@ class CardCreator:
         card.draw_centered_text((370, 1012), self.font_manager.get_font_text('剧情'), "卡牌类型字体", 30, (0, 0, 0),
                                 max_length=None, debug_line=False)
 
+        traits_text = self._integrate_traits_text(data.get('traits', []))
+        if traits_text:
+            card.draw_centered_text((370, 205), traits_text, "特性字体", 32, (0, 0, 0),
+                                    max_length=600, debug_line=False)
+            vertices = [(50, 242), (685, 242), (685, 956), (50, 956)]
+        else:
+            vertices = [(50, 207), (685, 207), (685, 960), (50, 960)]
+
         body = self._tidy_body_flavor(data['body'], data['flavor'], flavor_type=1, align='left', quote=True,
                                       flavor_padding=self._get_flavor_padding(data))
-        card.draw_text(body, vertices=[(50, 207), (685, 207), (685, 960), (50, 960)],
+        card.draw_text(body, vertices=vertices,
                        default_font_name='正文字体', default_size=32, padding=15, draw_virtual_box=False,
                        boundary_offset=self._get_text_boundary_offset(data, 'body'))
 
@@ -1731,7 +1871,8 @@ class CardCreator:
             ui_name = f'{data["type"]}-小'
             vertices = [(56, 470), (685, 470), (685, 670), (56, 670)]
 
-        card = Card(747, 1043, self.font_manager, self.image_manager, data['type'], is_back=True)
+        card = Card(747, 1043, self.font_manager, self.image_manager, data['type'], is_back=True,
+                    title_fonts=data.get('title_fonts'))
         dp = self._open_picture(card_json, picture_path)
 
         # 贴底图
@@ -1766,7 +1907,8 @@ class CardCreator:
         if 'type' not in data or data['type'] != '冒险参考卡':
             raise ValueError('卡牌类型错误')
 
-        card = Card(739, 1049, self.font_manager, self.image_manager, data['type'], is_back=True)
+        card = Card(739, 1049, self.font_manager, self.image_manager, data['type'], is_back=True,
+                    title_fonts=data.get('title_fonts'))
         dp = self._open_picture(card_json, picture_path)
 
         if not self.transparent_background:
@@ -1782,7 +1924,9 @@ class CardCreator:
         if self.transparent_encounter and dp:
             card.copy_circle_to_image(dp, (368, 144, 34), (368, 147, 34))
 
-        card.draw_centered_text((369, 210), data['name'], "标题字体", 48, (0, 0, 0), underline=True,
+        printed = (data.get('art_version') == '2.0' and self.font_manager.lang == 'zh'
+                   and not data.get('scenario_type', 0))
+        card.draw_centered_text((369, 205 if printed else 210), data['name'], "标题字体", 64 if printed else 48, (0, 0, 0), underline=True,
                                 max_length=600, debug_line=False)
 
         if data.get('scenario_type', 0) == 2:
@@ -1797,13 +1941,14 @@ class CardCreator:
         else:
             # 写副标题
             if 'subtitle' in data and data['subtitle'] != '':
-                card.draw_centered_text((369, 265), data['subtitle'], "副标题字体",
-                                        26 if self.font_manager.lang in ['zh', 'zh-CHT'] else 30
+                card.draw_centered_text((369, 282 if printed else 265), data['subtitle'], "副标题字体",
+                                        26 if self.font_manager.lang in ['zh', 'zh-CHT', 'ja'] else 30
                                         , (0, 0, 0), max_length=600, debug_line=False)
 
             # 画正文
             scenario_card = data.get('scenario_card', {})
-            card.draw_scenario_card(scenario_card, resource_name=scenario_card.get('resource_name', ''))
+            card.draw_scenario_card(scenario_card, resource_name=scenario_card.get('resource_name', ''),
+                                    top_inset=14 if printed and data.get('subtitle') else 0)
 
         return card
 
@@ -1815,7 +1960,8 @@ class CardCreator:
         if 'type' not in data or data['type'] != '规则小卡':
             raise ValueError('卡牌类型错误')
 
-        card = Card(739, 1049, self.font_manager, self.image_manager, data['type'], is_back=True)
+        card = Card(739, 1049, self.font_manager, self.image_manager, data['type'], is_back=True,
+                    title_fonts=data.get('title_fonts'))
 
         # 贴底图
         base_image = self.image_manager.get_image('规则小卡')
@@ -2044,7 +2190,8 @@ class CardCreator:
         if 'msg' in data and data['msg'] != '':
             raise ValueError(data['msg'])
 
-        card = Card(739, 1049, self.font_manager, self.image_manager, data['type'], data['class'])
+        card = Card(739, 1049, self.font_manager, self.image_manager, data['type'], data['class'],
+                    title_fonts=data.get('title_fonts'))
         dp = self._open_picture(card_json, picture_path)
 
         # 贴底图
@@ -2102,7 +2249,8 @@ class CardCreator:
         if 'msg' in data and data['msg'] != '':
             raise ValueError(data['msg'])
 
-        card = Card(739, 1049, self.font_manager, self.image_manager, data['type'], data['class'])
+        card = Card(739, 1049, self.font_manager, self.image_manager, data['type'], data['class'],
+                    title_fonts=data.get('title_fonts'))
         dp = self._open_picture(card_json, picture_path)
 
         # 贴底图
@@ -2120,7 +2268,7 @@ class CardCreator:
                                 max_length=None, debug_line=False)
         # 画费用
         if 'cost' in data and isinstance(data['cost'], int):
-            card.set_card_cost(data['cost'])
+            card.set_card_cost(data['cost'], level=data.get('level', -1))
 
         # 画内容
         traits = self._integrate_traits_text(data.get('traits', []))
@@ -2173,7 +2321,8 @@ class CardCreator:
         if 'msg' in data and data['msg'] != '':
             raise ValueError(data['msg'])
 
-        card = Card(739, 1049, self.font_manager, self.image_manager, data['type'], data['class'])
+        card = Card(739, 1049, self.font_manager, self.image_manager, data['type'], data['class'],
+                    title_fonts=data.get('title_fonts'))
         dp = self._open_picture(card_json, picture_path)
 
         # 贴底图
@@ -2203,7 +2352,7 @@ class CardCreator:
                                 max_length=None, debug_line=False)
         # 画费用
         if 'cost' in data and isinstance(data['cost'], int):
-            card.set_card_cost(data['cost'])
+            card.set_card_cost(data['cost'], level=data.get('level', -1))
 
         # 画槽位
         clots_cont = 0
@@ -2275,6 +2424,16 @@ class CardCreator:
         return card
 
     def create_card(self, card_json: dict, picture_path: Union[str, Image.Image, None] = None) -> Card:
+        plan = photo_layout.match(card_json)
+        if plan and not self.transparent_background:
+            base = dict(card_json, body='', flavor='')
+            base.pop('photo_layout')
+            card = self._create_card(base, picture_path)
+            if photo_layout.draw(card, plan, bool(card_json.get('is_back'))):
+                return card
+        return self._create_card(card_json, picture_path)
+
+    def _create_card(self, card_json, picture_path):
         """
         入口函数 - 根据卡牌类型创建对应的卡牌
 
@@ -2286,9 +2445,11 @@ class CardCreator:
             Card: 创建的卡牌对象
         """
         # 标签适配器
+        proof_lines = core_print.support_lines(card_json)
         other_side_name = self._get_other_side_name(card_json)
         adapter = CardAdapter(card_json, self.font_manager, other_side_name=other_side_name)
         card_json = adapter.convert()
+        card_json['_support_lines'] = proof_lines
         # 预处理
         card_json = self._preprocessing_json(card_json)
 
@@ -2307,6 +2468,9 @@ class CardCreator:
 
             card_type = card_json['type']
 
+            if card_type.startswith('异画-'):
+                from bin.anofelis_frames import render_anofelis_card
+                return render_anofelis_card(self, card_json, picture_path)
             # 根据卡牌类型调用对应的创建方法
             if card_type == '调查员卡':
                 return self.create_investigators_card(card_json, picture_path)
@@ -2318,10 +2482,16 @@ class CardCreator:
                 return self.create_event_large_card(card_json, picture_path)
             elif card_type == '大画-支援卡':
                 return self.create_asset_large_card(card_json, picture_path)
+            elif card_type == '遭遇小卡':
+                from bin.encounter_mini import draw_mini
+                return draw_mini(self, card_json, picture_path)
             elif card_json.get('class', '') == '弱点':
                 return self.create_weakness_back(card_json, picture_path)
             elif card_type == '升级卡':
                 return self.create_upgrade_card(card_json, picture_path)
+            elif card_type == '密钥卡':
+                from localizer.missing_keys import render_key
+                return render_key(self, card_json, picture_path)
             elif card_type == '故事卡':
                 return self.create_story_card(card_json, picture_path)
             elif card_type == '行动卡':
@@ -2330,10 +2500,13 @@ class CardCreator:
                 return self.create_scenario_card(card_json, picture_path)
             elif card_type == '规则小卡':
                 return self.create_rule_mini_card(card_json)
-            elif card_type == '敌人卡':
-                return self.create_enemy_card(card_json, picture_path)
-            elif card_type == '诡计卡':
-                return self.create_treachery_card(card_json, picture_path)
+            elif card_type in ('敌人卡', '诡计卡'):
+                render = self.create_enemy_card if card_type == '敌人卡' else self.create_treachery_card
+                card = render(card_json, picture_path)
+                if card_json.get('playing_badge'):
+                    from localizer.playing_badge import draw_badge
+                    draw_badge(card, card_json['playing_badge'])
+                return card
             elif card_type == '地点卡':
                 return self.create_location_card(card_json, picture_path)
             elif card_type in ['场景卡-大画', '密谋卡-大画']:

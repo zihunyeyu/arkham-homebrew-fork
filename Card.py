@@ -5,6 +5,9 @@ from typing import Union, Optional
 
 from PIL import Image, ImageDraw, ImageFont, ImageChops
 
+from bin.core_print import body_floor, trait_y, mixed_title
+from bin.card_icons import ENCOUNTER_SLOTS, adjust_box
+from bin.printed_footer import geometry as footer_geometry
 from ResourceManager import FontManager, ImageManager
 from rich_text_render.RichTextRenderer import RichTextRenderer, DrawOptions, TextAlignment
 from rich_text_render.VirtualTextBox import TextObject, ImageObject, RenderItem
@@ -74,6 +77,8 @@ def generate_random_braille(size, seed=None, dot_color=(0, 0, 0, 255)):
 
 
 class Card:
+    core_print = False
+
     def __init__(
             self,
             width,
@@ -84,7 +89,8 @@ class Card:
             card_class='default',
             is_back=False,
             is_mirror=False,
-            image: Image.Image = None
+            image: Image.Image = None,
+            core_print=False, print_layout=None, art_version=None, title_fonts=None
     ):
         """
         初始化卡牌对象
@@ -108,11 +114,16 @@ class Card:
         self.font_manager = font_manager if font_manager else FontManager()
         self.image_manager = image_manager if image_manager else ImageManager()
         self.default_font = ImageFont.load_default()
+        self.core_print = core_print
+        self.title_fonts = title_fonts if isinstance(title_fonts, dict) else {}
+        self.reward_card = False
+        self.victory_panel = False
         self.submit_index = 0  # 投入图标索引
         self.slots_index = 0  # 槽位索引
         self.enemy_icon_offset_y = 0  # 敌人卡伤害/恐惧图标的纵向偏移
         self.enemy_icon_horizontal = False  # 伤害/恐惧图标是否水平排在徽标两侧
-        self.art_version = '2.0'  # 卡图版本：1.0/2.0
+        self.enemy_slot = None
+        self.art_version = art_version or '2.0'  # 卡图版本：1.0/2.0
         self.card_type = card_type
         self.card_class = card_class
         self.text_mark = []  # 文字标记
@@ -121,7 +132,18 @@ class Card:
         self.is_back = is_back  # 是否背面
         self.is_mirror = is_mirror  # 是否背面
         self.rich_renderer = RichTextRenderer(font_manager, image_manager, self.image, lang=font_manager.lang)
+        if core_print and font_manager.lang == 'zh':
+            self.rich_renderer.print_layout = print_layout
+            if not is_back:
+                self.rich_renderer.print_min_y = body_floor(
+                    card_type, card_class == '弱点', card_class=card_class)
+            if is_back:
+                self.rich_renderer.line_spacing_multiplier = 1.09
+            elif card_type == '调查员卡':
+                self.rich_renderer.line_spacing_multiplier = 1.15
+                self.rich_renderer.compact_punctuation = True
         self.last_render_list: list[RenderItem] = []
+        self.vector_svg_icons: list[dict] = []
 
     def copy_circle_to_image(self, reference_image: Image, source_params, target_params):
         """
@@ -235,7 +257,9 @@ class Card:
 
             if extension > 0:
                 img = self._extend_image_right(img, extension)
-            if img.mode == 'RGBA':
+            if img.mode == 'RGBA' and self.image.mode == 'RGBA':
+                self.image.alpha_composite(img, dest=(region[0], region[1]))
+            elif img.mode == 'RGBA':
                 self.image.paste(img, (region[0], region[1]), img)
             else:
                 self.image.paste(img, (region[0], region[1]))
@@ -278,8 +302,8 @@ class Card:
             # 1. 应用缩放
             scale = transform_params.get('scale', 1.0)
             if scale != 1.0:
-                new_width = int(processed_img.width * scale)
-                new_height = int(processed_img.height * scale)
+                new_width = max(1, int(processed_img.width * scale))
+                new_height = max(1, int(processed_img.height * scale))
                 processed_img = processed_img.resize((new_width, new_height), Image.LANCZOS)
 
             # 2. 应用裁剪
@@ -289,6 +313,11 @@ class Card:
                 top = crop_params.get('top', 0) * scale
                 right = processed_img.width - crop_params.get('right', 0) * scale
                 bottom = processed_img.height - crop_params.get('bottom', 0) * scale
+                # 原图边缘的 1 像素裁剪在缩小后仍须保留至少 1 像素。
+                left = max(0, min(round(left), processed_img.width - 1))
+                top = max(0, min(round(top), processed_img.height - 1))
+                right = max(left + 1, min(round(right), processed_img.width))
+                bottom = max(top + 1, min(round(bottom), processed_img.height))
                 processed_img = processed_img.crop((left, top, right, bottom))
 
             # 3. 应用镜像翻转
@@ -324,7 +353,9 @@ class Card:
             paste_y = int(region_center_y + offset_y - current_height / 2)
 
             # 6. 粘贴图片
-            if processed_img.mode == 'RGBA':
+            if processed_img.mode == 'RGBA' and self.image.mode == 'RGBA':
+                self.image.alpha_composite(processed_img, dest=(paste_x, paste_y))
+            elif processed_img.mode == 'RGBA':
                 self.image.paste(processed_img, (paste_x, paste_y), processed_img)
             else:
                 self.image.paste(processed_img, (paste_x, paste_y))
@@ -347,6 +378,7 @@ class Card:
             debug_line: bool = False,
             opacity: int = 100,
             effects: list[dict] | None = None,
+            is_card_title: bool = True,
     ):
         """
         在指定位置居中绘制文字，可选外边框
@@ -366,7 +398,45 @@ class Card:
         """
         if self.font_manager.silence and not underline:
             return
-        if self.font_manager.lang not in ['zh', 'zh-CHT'] and font_name == '副标题字体':
+        name_spacing = None
+        if self.core_print and self.font_manager.lang == 'zh':
+            x, y = position
+            if font_name == '标题字体':
+                # Player frames already choose an em size in title_geometry.
+                if self.card_type != '支援卡' or self.card_class == '弱点':
+                    font_size += {'调查员卡': 3, '事件卡': 0}.get(self.card_type, 2)
+                if self.card_type == '调查员卡':
+                    x += 6 if not self.is_back else 0
+                elif self.card_type == '敌人卡':
+                    y -= 4
+            elif font_name == '特性字体':
+                y = trait_y(self.card_type, y, self.card_class == '弱点',
+                            getattr(self.rich_renderer, 'print_first_y', None), card_class=self.card_class)
+            elif (self.card_class == '弱点' and font_name in ('副标题字体', '卡牌类型字体')
+                  and text in ('弱点', '基础弱点') and y > 500):
+                font_size = 24
+                y -= 2
+            elif font_name == '卡牌类型字体' and y < 200:
+                y -= 4
+            if self.card_type == '调查员卡' and font_name == '标题字体' and '·' in text:
+                # Same point size on both sides. The reverse has a wider title strip.
+                plain = text.removeprefix('🏅').removeprefix('<独特>')
+                if len(plain) >= 10:
+                    font_size -= 1
+                    name_spacing = (.94, .70) if self.is_back else (.92, .34)
+                    x -= 2
+                    y -= 1 if self.is_back else 2
+                elif len(plain) >= 8:
+                    name_spacing = (1, .5)
+            position = (x, y)
+        if (self.font_manager.lang == 'zh' and not vertical and
+                (self.core_print or (self.art_version == '2.0' and self.card_type in ('支援卡', '事件卡')))
+                and font_name == '副标题字体'):
+            text, font_size = mixed_title(text, font_size)
+        if (self.font_manager.lang == 'zh' and font_name == '标题字体' and not vertical
+                and self.card_type == '敌人卡' and '·' in text and max_length == 438):
+            name_spacing = (.94, .41)
+        if self.font_manager.lang not in ['zh', 'zh-CHT', 'ja'] and font_name == '副标题字体':
             font_size = font_size - 3
             position = (position[0], position[1] - 1)
         if font_color == (0, 0, 0):
@@ -388,10 +458,28 @@ class Card:
                 effects=effects
             ),
             vertical=vertical,
+            name_spacing=name_spacing,
+            title_fonts=self._title_fonts_for(font_name) if is_card_title else None,
             max_length=(max_length if max_length is not None else self.width),
             debug_draw_range=debug_line
         ))
         pass
+
+    def _title_fonts_for(self, font_name):
+        if font_name != '标题字体':
+            return None
+        fonts = {}
+        if self.font_manager.lang in ('zh', 'zh-CHT'):
+            fonts.update(latin='Arkhamic', digit='Arkhamic')
+        for key in ('zh', 'latin', 'digit'):
+            value = self.title_fonts.get(key)
+            if isinstance(value, str) and value.strip():
+                name = value.strip()
+                if name.lower().endswith(('.ttf', '.otf', '.ttc')):
+                    name = name.rsplit('.', 1)[0]
+                if self.font_manager.get_font_path(name):
+                    fonts[key] = name
+        return fonts or None
 
     def draw_left_text(self, position, text, font_name, font_size, font_color,
                        has_border=False, border_width=1, border_color=(0, 0, 0),
@@ -430,6 +518,7 @@ class Card:
                 effects=effects
             ),
             max_length=(max_length if max_length is not None else self.width),
+            title_fonts=self._title_fonts_for(font_name),
             debug_draw_range=debug_line
         ))
         pass
@@ -505,7 +594,7 @@ class Card:
         """
         return self.create_left_text_mark(width, text, font_name, font_size, font_color)
 
-    def draw_scenario_card(self, scenario_card, resource_name=''):
+    def draw_scenario_card(self, scenario_card, resource_name='', *, top_inset=0):
         """
         画冒险参考卡
 
@@ -557,9 +646,9 @@ class Card:
         render_items.sort(key=lambda x: x[0])
 
         # 渲染
-        self._render_scenario_items(render_items, resource_name)
+        self._render_scenario_items(render_items, resource_name, top_inset)
 
-    def _render_scenario_items(self, render_items, resource_name=''):
+    def _render_scenario_items(self, render_items, resource_name='', top_inset=0):
         """
         渲染冒险参考卡的所有项（支持单 token 和多 token 组合）
 
@@ -626,7 +715,7 @@ class Card:
             )
 
         total_content_height = sum(obj['height'] for obj in item_objects)
-        remaining_height -= total_content_height
+        remaining_height -= total_content_height + top_inset
         if remaining_height < 0:
             remaining_height = 0
 
@@ -634,7 +723,7 @@ class Card:
 
         # 开始绘制
         start_x = 88
-        start_y = 300
+        start_y = 300 + top_inset
         current_y = 0
 
         for item_obj in item_objects:
@@ -781,6 +870,25 @@ class Card:
         :param opacity: 文字透明度（0-100）
         :param effects: EnhancedDraw 特效配置列表
         """
+        if self.art_version == '2.0' and self.font_manager.lang == 'zh' and isinstance(text, str):
+            # A codex letter follows the book directly, with only the glyph bearings.
+            text = re.sub(r'(<抄本>|<codex>|📖|\[codex\])[ \t　]+(?=[A-Z](?![A-Za-z]))', r'\1', text)
+        auto_top = None
+        if self.core_print and self.font_manager.lang == 'zh' and default_font_name == '正文字体':
+            # The card has separate allowances for the rules, the photo and the footer.
+            if self.card_type == '调查员卡':
+                if self.is_back:
+                    vertices = [(x - 17 if x >= 1000 else x, y - 3) for x, y in vertices]
+                else:
+                    vertices = [(x + 8 if x < 800 else x, y - 3) for x, y in vertices]
+                    if not (boundary_offset or {}).get('top'):
+                        auto_top = self.rich_renderer.print_min_y - padding
+            elif self.card_type == '事件卡':
+                vertices = [(x, y - 9) for x, y in vertices]
+            elif self.card_type == '敌人卡':
+                vertices = [(x, y - 12) for x, y in vertices]
+            elif self.card_type == '诡计卡':
+                vertices = [(x + (13 if x < 370 else -13), y - 3) for x, y in vertices]
         # 应用边界偏移(如果提供)
         if boundary_offset:
             vertices = self._apply_boundary_offset(vertices, boundary_offset)
@@ -797,13 +905,21 @@ class Card:
         if color == (0, 0, 0):
             color = (35, 31, 32)
         lang_font = self.font_manager.get_lang_font(default_font_name)
+        # Chinese Chapter Two inline icons sit ~4 px lower at 32 px. This
+        # applies to rules only, independently of imported scan geometry.
+        chapter_two_body = (self.font_manager.lang == 'zh' and self.art_version == '2.0'
+                            and default_font_name == '正文字体'
+                            and self.card_type in ('支援卡', '事件卡', '技能卡', '调查员卡',
+                                                   '敌人卡', '诡计卡', '地点卡'))
         self.last_render_list.extend(self.rich_renderer.draw_complex_text(
             text,
             polygon_vertices=vertices,
             padding=padding,
+            auto_top=auto_top,
             options=DrawOptions(
                 font_name=lang_font.name,
                 font_size=int(default_size * lang_font.size_percent),
+                inline_icon_offset_em=.125 if chapter_two_body else 0,
                 font_color=color,
                 opacity=opacity,
                 effects=effects
@@ -833,7 +949,8 @@ class Card:
         if self.card_type in ['大画-事件卡', '大画-支援卡', '大画-技能卡']:
             ui_name = f'投入-大画卡-{self.card_class}-{name}'
         img = self.image_manager.get_image(ui_name)
-        self.paste_image(img, (0, 167 + self.submit_index * 80), 'contain')
+        origin = 160 if self.core_print else 167
+        self.paste_image(img, (0, origin + self.submit_index * 80), 'contain')
         self.submit_index += 1
 
     def set_card_level(self, level=None):
@@ -842,6 +959,15 @@ class Card:
 
         :param level: 等级
         """
+        if self.reward_card:
+            # Native coin centre (72, 68). Pips are independent of the cost glyph.
+            self.paste_image(self.image_manager.get_image('asset-card-reward'), (19, 15))
+            if isinstance(level, int) and 1 <= level <= 5:
+                strip = self.image_manager.get_image('asset-card-reward-pips')
+                offsets = [(24, 77), (42, 94), (64, 101), (86, 94), (104, 77)]
+                for index, offset in enumerate(offsets[:level]):
+                    self.paste_image(strip.crop((17 * index, 0, 17 * (index + 1), 15)), offset)
+            return
         if self.card_type in ['大画-技能卡']:
             ui_name = f'大画-等级框-{self.card_class}'
             if self.card_class == '弱点':
@@ -902,12 +1028,39 @@ class Card:
             elif level != 0:
                 self.paste_image(img, position_none, 'contain')
 
-    def set_card_cost(self, cost=-1):
-        """
-        设置卡牌费用
+    def _draw_dreaming_cost(self, level):
+        """梦境费用框自带等级槽，按卡牌等级从左到右点亮。"""
+        large = self.card_type in ('大画-事件卡', '大画-支援卡')
+        # 以原卡框的费用槽为中心。半透明高光仅合成一次，避免缩略图出现白边。
+        cx, cy = (76, 72) if large else (71, 68)
 
-        :param cost: 费用
-        """
+        def place(name, x, y, width, height):
+            layer = self.image_manager.get_image(name).resize((width, height), Image.Resampling.LANCZOS)
+            self.image.alpha_composite(layer, dest=(x, y))
+
+        if self.card_class == '弱点' and not large:
+            # 弱点卡保留原生银色双环。
+            top = 23 if self.card_type == '事件卡' else 19
+            place('dreaming-cost', 31, top, 80, 80)
+            return
+        if level == -2 and not large:
+            # 定制牌需要露出原框下方的定制标记。
+            place('dreaming-cost', 32, 21, 78, 78)
+            return
+        place('dreaming-cost', cx - 57, cy - 57, 114, 114)
+        if isinstance(level, int) and 0 <= level <= 5 and self.card_class != '弱点':
+            for i, (dx, dy) in enumerate(((-39, 17), (-22, 33), (0, 38), (22, 33), (39, 17))):
+                pip = 'dreaming-pip-lit' if i < level else 'dreaming-pip'
+                place(pip, cx + dx - 7, cy + dy - 7, 14, 14)
+        if not large:
+            # 托架中间透明，保留已有的中英文卡牌类型文字。
+            place('dreaming-mount', 0, 99, 143, 57)
+
+    def set_card_cost(self, cost=-1, level=None):
+        """设置卡牌费用。Dreaming 的数值写在正文，左上角只显示标记与等级。"""
+        if cost == -5:
+            self._draw_dreaming_cost(level)
+            return
         if self.card_type in ['大画-事件卡', '大画-支援卡']:
             default_position = [(75, 53), (75, 55)]
             if 0 <= cost < 100:
@@ -950,7 +1103,12 @@ class Card:
                 )
             pass
             return
-        default_position = [(71, 53), (71, 55)]
+        if self.reward_card and cost == 3:
+            # The printed 3 has a distinct outline and baseline.
+            if not self.font_manager.silence:
+                self.paste_image(self.image_manager.get_image('asset-card-reward-cost-3'), (45, 27))
+            return
+        default_position = [(72, 58), (72, 58)] if self.reward_card else [(71, 53), (71, 55)]
         if 0 <= cost < 100:
             self.draw_centered_text(
                 position=default_position[0],
@@ -994,6 +1152,22 @@ class Card:
 
         :param slots: 槽位列表
         """
+        modern = self.card_type == '支援卡' and self.art_version == '2.0'
+        x, y = (612, 895) if modern else (603, 900)
+        if slots == '头部':
+            # The local head symbol is a bare silhouette. Use the same empty
+            # medallion as the editor, or a light glyph on the full-art frame.
+            symbol = self.image_manager.get_image('slot-head')
+            if self.card_type == '大画-支援卡':
+                light = Image.new('RGBA', symbol.size, '#e1dcd8')
+                light.putalpha(symbol.getchannel('A'))
+                self.paste_image(light, (646 - self.slots_index * 50, 42, 44, 40), 'contain')
+            else:
+                x -= self.slots_index * 105
+                self.paste_image(self.image_manager.get_image('槽位-空'), (x, y), 'contain')
+                self.paste_image(symbol, (x + 15, y + 19, 80, 72), 'contain')
+            self.slots_index += 1
+            return
         if slots not in ['双手', '双法术', '塔罗', '手部', '法术', '盟友', '身体', '饰品']:
             return
         if self.card_type == '大画-支援卡':
@@ -1002,7 +1176,7 @@ class Card:
             self.slots_index += 1
             return
         img = self.image_manager.get_image(f'槽位-{slots}')
-        self.paste_image(img, (603 - self.slots_index * 105, 900), 'contain')
+        self.paste_image(img, (x - self.slots_index * 105, y), 'contain')
         self.slots_index += 1
 
     def set_health_and_horror(self, health, horror):
@@ -1268,7 +1442,7 @@ class Card:
         investigator_width = 0
         investigator_font = None
         # 画调查员标
-        if '<调查员>' in text or '<per>' in text:
+        if '<调查员>' in text or '<调查员人数>' in text or '<per>' in text:
             try:
                 if int(number) > 0:
                     investigator_font = self.font_manager.get_font('arkham-icons', 27)
@@ -1306,6 +1480,9 @@ class Card:
             else:
                 ps = (637, 3)
             pass
+        elif self.card_type == '敌人卡' and self.core_print:
+            im = self.image_manager.get_image('遭遇组-基础弱点-2')
+            ps = (308, 526)
         elif self.card_type == '诡计卡':
             im = self.image_manager.get_image('遭遇组-基础弱点-2')
             ps = (311, 490)
@@ -1352,9 +1529,12 @@ class Card:
             self.paste_image(self.image_manager.get_image(f'地点标识-标识底'), (15, 8), 'contain')
             self.paste_image(im, (21, 14, 70, 70), 'contain')
         elif 0 < index < 7:
-            self.paste_image(im, link_position[index - 1], 'contain')
+            if self.art_version == '2.0':
+                self.paste_image(im, (130 + 82 * (index - 1), 934, 69, 69), 'contain')
+            else:
+                self.paste_image(im, link_position[index - 1], 'contain')
 
-    def set_encounter_icon(self, icon_name: Union[str, Image.Image], size=None):
+    def set_encounter_icon(self, icon_name: Union[str, Image.Image], size=None, layout=None, *, encounter_group=None):
         """
         画遭遇组
 
@@ -1373,10 +1553,9 @@ class Card:
 
         # 定义每种卡牌类型的中心点坐标和默认大小
         icon_configs = {
-            '地点卡': {'center': (370, 518), 'default_size': (60, 60)},
-            '敌人卡': {'center': (369, 574), 'default_size': (60, 60)},
-            '诡计卡': {'center': (372, 536), 'default_size': (60, 60)},
+            **ENCOUNTER_SLOTS,
             '故事卡': {'center': (642, 98), 'default_size': (60, 60)},
+            '行动卡': {'center': (374, 179), 'default_size': (56, 56)},
             '冒险参考卡': {'center': (372, 152), 'default_size': (60, 60)},
             '密谋卡_正面': {'center': (742, 85), 'default_size': (60, 60)},
             '密谋卡_正面_镜像': {'center': (282 + 26, 83), 'default_size': (60, 60)},
@@ -1395,14 +1574,16 @@ class Card:
             config_key = '地点卡'
         elif self.card_type == '敌人卡':
             config_key = '敌人卡'
+            if getattr(self, 'enemy_slot', None):
+                icon_configs[config_key] = self.enemy_slot
         elif self.card_type == '诡计卡':
             config_key = '诡计卡'
             # 特殊处理弱点诡计卡的UI
             if self.card_class == '弱点':
                 encounter_group_ui = self.image_manager.get_image('弱点-诡计卡-遭遇组')
                 self._paste_by_center(encounter_group_ui, (371, 530), (122, 73))
-        elif self.card_type == '故事卡':
-            config_key = '故事卡'
+        elif self.card_type in ('故事卡', '行动卡'):
+            config_key = self.card_type
         elif self.card_type == '冒险参考卡':
             config_key = '冒险参考卡'
         elif self.card_type == '密谋卡':
@@ -1419,11 +1600,21 @@ class Card:
             config_key = '密谋卡-大画'
         elif self.card_type == '场景卡-大画':
             config_key = '场景卡-大画'
-        elif self.card_type == '支援卡' and self.card_class == '中立':
+        elif self.card_type == '支援卡' and (
+            self.card_class == '中立' or (
+                self.card_class == '弱点' and self.art_version == '1.0'
+                and encounter_group in ('tasks', 'official-encounter-tasks')
+            )
+        ):
             config_key = '支援卡_中立'
             # 特殊处理支援卡的UI
             encounter_group_ui = self.image_manager.get_image('支援卡-遭遇组')
             self._paste_by_center(encounter_group_ui, (671, 44), (88, 88))
+        elif (self.card_type == '支援卡' and self.art_version == '1.0'
+              and self.card_class in ('守护者', '守卫者', '探求者', '流浪者', '潜修者', '生存者')):
+            from bin.s1_gala import STORY_ASSET_ENCOUNTER_SLOT
+            config_key = '支援卡_职阶遭遇'
+            icon_configs[config_key] = STORY_ASSET_ENCOUNTER_SLOT
 
         # 如果找到了配置，则粘贴图标
         if config_key and config_key in icon_configs:
@@ -1435,7 +1626,26 @@ class Card:
             if isinstance(actual_size, (int, float)):
                 actual_size = (actual_size, actual_size)
 
-            self._paste_by_center(im, center, actual_size)
+            w, h = actual_size
+            box = (center[0] - w // 2, center[1] - h // 2, w, h)
+            target_box = adjust_box(box, layout)
+            svg_source = im.info.get('svg_source') if isinstance(im, Image.Image) and isinstance(getattr(im, 'info', None), dict) else None
+            if svg_source:
+                tx, ty, tw, th = target_box
+                self.vector_svg_icons.append({
+                    'kind': 'encounter',
+                    'svg_source': svg_source,
+                    'x': tx,
+                    'y': ty,
+                    'width': tw,
+                    'height': th,
+                    'invert': False,
+                })
+                from bin.card_icons import render_svg_image
+                im = render_svg_image(svg_source, tw, th, invert=False)
+                self.paste_image(im, target_box, 'stretch')
+            else:
+                self.paste_image(im, target_box, 'contain')
 
     def _paste_by_center(self, image, center_point, size):
         """
@@ -1520,7 +1730,9 @@ class Card:
                                footer_icon_font: str = None,
                                footer_effects: Optional[list[dict]] = None,
                                footer_opacity: Optional[int] = None,
-                               footer_font_color: Optional[tuple[int, int, int]] = None):
+                               footer_font_color: Optional[tuple[int, int, int]] = None,
+                               footer_icon_layout: Optional[dict] = None,
+                               footer_pack: Optional[str] = None):
         """
         写页脚信息
         :param illustrator: 插画信息
@@ -1631,6 +1843,17 @@ class Card:
             if footer_icon_copy:
                 footer_icon_copy = self.invert_rgba_image(footer_icon_copy)
             pass
+        if self.core_print:
+            # Move the number and emblem as one unit so custom offsets still apply.
+            dx = -9 if self.card_type == '调查员卡' else 5
+            pos_icon = (pos_icon[0] + dx, pos_icon[1] - 3)
+            pos_right = (pos_right[0] + dx, pos_right[1] - 3)
+            pos_left = (pos_left[0], pos_left[1] - 3)
+            pos_center = (pos_center[0], pos_center[1] - 3)
+        if self.victory_panel:
+            pos_right_encounter_group_number = (card_width - 162, card_height - 32)
+            pos_icon = (card_width - 104, card_height - 37)
+            pos_right = (card_width - 73, card_height - 31)
         # 开始绘制
         if left_text:
             if self.font_manager.lang in ['zh', 'zh-CHT']:
@@ -1671,11 +1894,34 @@ class Card:
                 effects=effects
             )
         if footer_icon_copy:
-            self.paste_image(
-                footer_icon_copy,
-                (pos_icon[0], pos_icon[1] + 3, 24, 24),
-                'stretch'
-            )
+            dx, dy, side, tx, ty = footer_geometry(footer_pack, self.card_type, self.core_print, card_number)
+            if self.victory_panel and not footer_pack:
+                side = 27
+            pos_right = (pos_right[0] + tx, pos_right[1] + ty)
+            box = (pos_icon[0] + 12 + dx - side // 2, pos_icon[1] + 15 + dy - side // 2, side, side)
+            target_box = adjust_box(box, footer_icon_layout)
+            svg_source = footer_icon.info.get('svg_source') if footer_icon and isinstance(getattr(footer_icon, 'info', None), dict) else None
+            if svg_source:
+                ix, iy, iw, ih = target_box
+                is_inverted = (self.card_type == '故事卡')
+                self.vector_svg_icons.append({
+                    'kind': 'footer',
+                    'svg_source': svg_source,
+                    'x': ix,
+                    'y': iy,
+                    'width': iw,
+                    'height': ih,
+                    'invert': is_inverted,
+                })
+                from bin.card_icons import render_svg_image
+                direct_icon = render_svg_image(svg_source, iw, ih, invert=is_inverted)
+                self.paste_image(direct_icon, target_box, 'stretch')
+            else:
+                self.paste_image(
+                    footer_icon_copy,
+                    target_box,
+                    'stretch'
+                )
         elif footer_icon_font:
             self.draw_centered_text(
                 position=(pos_icon[0], pos_icon[1] + 10),
@@ -1717,7 +1963,7 @@ class Card:
             ]
         if victory_value is None:
             return
-        if self.font_manager.lang not in ['zh', 'zh-CHT']:
+        if self.font_manager.lang not in ['zh', 'zh-CHT', 'ja']:
             position = (position[0] - 10, position[1])
         if self.font_manager.lang in ['pl'] and self.card_type in ['地点卡']:
             font_size = font_size - 6

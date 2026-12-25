@@ -1,4 +1,4 @@
-name: Build Desktop App (macOS + Windows + Linux)
+name: Build Desktop App (macOS + Windows)
 
 on:
   workflow_dispatch:
@@ -7,11 +7,7 @@ on:
       - "*"
 
 jobs:
-  build-frontend:
-    uses: ./.github/workflows/build-frontend.yml
-
   build-macos:
-    needs: build-frontend
     strategy:
       matrix:
         include:
@@ -32,11 +28,6 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: frontend-static
-          path: static
 
       - name: Display build info
         run: |
@@ -86,8 +77,6 @@ jobs:
           pip install -r requirements-macos.txt
 
       - name: Build with PyInstaller
-        env:
-          ARKHAM_PREBUILT_FRONTEND: '1'
         run: |
           echo "🔨 Starting build for ${{ matrix.arch_name }}..."
           pyinstaller app-macos.spec --clean --noconfirm
@@ -166,7 +155,6 @@ jobs:
           if-no-files-found: error
 
   build-windows:
-    needs: build-frontend
     runs-on: windows-latest
 
     name: Build for Windows (x86_64)
@@ -174,11 +162,6 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: frontend-static
-          path: static
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -192,8 +175,6 @@ jobs:
           pip install pyinstaller
 
       - name: Build with PyInstaller
-        env:
-          ARKHAM_PREBUILT_FRONTEND: '1'
         run: |
           pyinstaller app.spec --clean --noconfirm
 
@@ -222,7 +203,6 @@ jobs:
           if-no-files-found: error
 
   build-linux:
-    needs: build-frontend
     strategy:
       matrix:
         include:
@@ -310,11 +290,6 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: frontend-static
-          path: static
 
       - name: Display build info
         run: |
@@ -456,8 +431,6 @@ jobs:
           MATRIX_UBUNTU_VERSION: ${{ matrix.ubuntu_version }}
 
       - name: Build with PyInstaller
-        env:
-          ARKHAM_PREBUILT_FRONTEND: '1'
         run: |
           echo "🔨 Starting build for ${{ matrix.distro_name }}..."
 
@@ -727,10 +700,9 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Download application packages
+      - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
-          pattern: '[Aa]rkham-*'
           path: artifacts
 
       - name: List artifacts structure

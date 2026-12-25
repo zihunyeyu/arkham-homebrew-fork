@@ -12,7 +12,7 @@
         <h3>{{ getUploadPageTitle() }}</h3>
       </div>
       <div class="upload-page-content">
-<UniversalUploadDialog
+        <UniversalUploadDialog
           ref="uploadDialogRef"
           :upload-type="currentUploadType"
           :current-item="currentUploadItem"
@@ -43,8 +43,7 @@
         <div class="package-info">
           <h3>{{ packageData.meta?.name || t('contentPackage.common.unnamedPackage') }}</h3>
           <div class="package-meta">
-            <n-tag type="info" size="small">{{ t(`contentPackage.languages.${packageData.meta?.language || 'zh-cn'}`)
-            }}</n-tag>
+            <n-tag type="info" size="small">{{ languageLabel }}</n-tag>
             <n-tag v-for="type in (packageData.meta?.types || [])" :key="type" type="default" size="small">
               {{ t(`contentPackage.packageTypes.${type}`) }}
             </n-tag>
@@ -69,7 +68,7 @@
 
       <!-- 编辑器内容 -->
     <div class="editor-content">
-      <n-tabs v-model:value="activeTab" type="card" default-value="info" animated>
+      <n-tabs v-model:value="activeTab" :on-before-leave="beforeTabChange" type="card" default-value="info" animated>
         <!-- 基础信息标签页 -->
         <n-tab-pane name="info" :tab="$t('contentPackage.editor.tabs.info')">
           <div class="info-panel">
@@ -113,8 +112,7 @@
                   <n-tag type="success" size="small">{{ packageData.meta?.author || '未知作者' }}</n-tag>
                 </n-descriptions-item>
                 <n-descriptions-item :label="$t('contentPackage.editor.fields.language')">
-                  <n-tag type="warning" size="small">{{ t(`contentPackage.languages.${packageData.meta?.language ||
-                    'zh-cn'}`) }}</n-tag>
+                  <n-tag type="warning" size="small">{{ languageLabel }}</n-tag>
                 </n-descriptions-item>
                 <n-descriptions-item :label="$t('contentPackage.editor.fields.types')">
                   <n-tag v-for="type in (packageData.meta?.types || [])" :key="type" :type="getTypeTagColor(type)"
@@ -198,6 +196,34 @@
 
             <!-- 卡牌列表 -->
             <div class="cards-content">
+              <div v-if="packageData.cards && packageData.cards.length > 0" class="cards-filter-bar">
+                <n-input
+                  v-model:value="cardFilterQuery"
+                  size="small"
+                  clearable
+                  style="max-width: 240px;"
+                  :placeholder="uiText('筛选卡名 / 编号 / 文件名…', 'Filter name / # / file…')"
+                />
+                <n-checkbox v-model:checked="cardMultiSelectMode" size="small">
+                  {{ uiText('多选导出 / 推送', 'Multi-select') }}
+                </n-checkbox>
+                <template v-if="cardMultiSelectMode">
+                  <n-button size="tiny" @click="selectAllFilteredPackageCards">
+                    {{ uiText('全选当前', 'Select all') }}
+                  </n-button>
+                  <n-button size="tiny" :disabled="selectedPackageCardPaths.length === 0" @click="selectedPackageCardPaths = []">
+                    {{ uiText('清空', 'Clear') }}
+                  </n-button>
+                  <n-button
+                    size="tiny"
+                    type="primary"
+                    :disabled="selectedPackageCardPaths.length === 0"
+                    @click="openPackageStandardModal('multi', 'export')"
+                  >
+                    {{ uiText(`导出 / 推送已选 (${selectedPackageCardPaths.length})`, `Export / Push (${selectedPackageCardPaths.length})`) }}
+                  </n-button>
+                </template>
+              </div>
               <div v-if="!packageData.cards || packageData.cards.length === 0" class="empty-cards">
                 <n-empty :description="t('contentPackage.cards.empty.title')">
                   <template #icon>
@@ -209,16 +235,23 @@
                 </n-empty>
               </div>
               <div v-else class="cards-grid">
-                <div v-for="(card, index) in sortedCards" :key="card.filename" class="card-item"
-                  :class="{ 'unsupported': getCardStatus(card.filename).version !== '2.0' }">
+                <div v-for="(card, index) in filteredSortedCards" :key="card.filename" class="card-item"
+                  :class="{ 'unsupported': getCardStatus(card.filename).version !== '2.0', 'is-multi-selected': cardMultiSelectMode && selectedPackageCardPaths.includes(card.filename) }">
+                  <n-checkbox
+                    v-if="cardMultiSelectMode"
+                    class="card-select-checkbox"
+                    :checked="selectedPackageCardPaths.includes(card.filename)"
+                    @update:checked="(checked: boolean) => togglePackageCardSelection(card.filename, checked)"
+                    @click.stop
+                  />
                   <!-- 状态图标 - 左上角 -->
-                  <div v-if="hasAnyUrls(card)" class="status-icon">
+                  <div v-if="hasBothUrls(card)" class="status-icon">
                     <n-icon :component="hasCloudUrls(card) ? CloudOutline : FolderOutline" size="18"
                       :title="hasCloudUrls(card) ? t('contentPackage.upload.status.uploadedToCloud') : t('contentPackage.upload.status.savedToLocal')"
                       :class="hasCloudUrls(card) ? 'cloud-status-icon' : 'local-status-icon'" />
                   </div>
 
-                  <div class="card-preview">
+                  <div class="card-preview card-preview-clickable" @click="emitOpenCard(card.filename)">
                     <div v-if="getCardStatus(card.filename).isGenerating" class="preview-loading">
                       <n-spin size="small" />
                     </div>
@@ -235,7 +268,10 @@
                   </div>
                   <div class="card-info">
                     <div class="card-name">
-                      {{ card.filename }}
+                      <n-tag v-if="getCardStatus(card.filename).cardNumber" size="tiny" type="info" style="margin-right: 4px;">
+                        #{{ getCardStatus(card.filename).cardNumber }}
+                      </n-tag>
+                      {{ getCardStatus(card.filename).name || card.filename }}
                     </div>
                     <div class="card-meta">
                       <n-space size="small">
@@ -377,265 +413,160 @@
           </div>
         </n-tab-pane>
 
-                <!-- 自动编号标签页 -->
         <n-tab-pane name="numbering" :tab="$t('contentPackage.editor.tabs.numbering')">
-          <div class="numbering-panel">
-            <h4>{{ $t('contentPackage.numbering.title') }}</h4>
-
-            <!-- 编号配置区域 -->
-            <div class="numbering-config">
-              <n-card :title="$t('contentPackage.numbering.config.title')" :bordered="false">
-                <n-form :label-width="140">
-                  <n-form-item :label="$t('contentPackage.numbering.config.startNumber')">
-                    <n-input-number v-model:value="numberingStartNumber" :min="1" :step="1" style="width: 200px;" />
-                  </n-form-item>
-                  <n-form-item :label="$t('contentPackage.numbering.config.noEncounterPosition')">
-                    <n-radio-group v-model:value="numberingNoEncounterPosition">
-                      <n-radio-button value="before">
-                        {{ $t('contentPackage.numbering.config.positionBefore') }}
-                      </n-radio-button>
-                      <n-radio-button value="after">
-                        {{ $t('contentPackage.numbering.config.positionAfter') }}
-                      </n-radio-button>
-                    </n-radio-group>
-                  </n-form-item>
-                  <n-form-item :label="$t('contentPackage.numbering.config.footerCopyright')">
-                    <n-input v-model:value="numberingFooterCopyright" type="text"
-                      :placeholder="$t('contentPackage.numbering.config.footerCopyrightPlaceholder')"
-                      style="width: 400px;" />
-                  </n-form-item>
-                  <n-form-item :label="$t('contentPackage.numbering.config.footerIcon')">
-                    <n-select v-model:value="numberingFooterIconPath"
-                      :options="footerIconOptions"
-                      :placeholder="$t('contentPackage.numbering.config.footerIconPlaceholder')"
-                      style="width: 400px;"
-                      clearable />
-                  </n-form-item>
-                </n-form>
-
-                <template #action>
-                  <n-space>
-                    <n-button type="primary" @click="generateNumberingPlan" :loading="generatingPlan">
-                      <template #icon>
-                        <n-icon :component="ConstructOutline" />
-                      </template>
-                      {{ $t('contentPackage.numbering.actions.generatePlan') }}
-                    </n-button>
-                  </n-space>
-                </template>
-              </n-card>
-            </div>
-
-            <!-- 编号方案预览 -->
-            <div v-if="numberingPlan.length > 0" class="numbering-preview">
-              <n-card :title="$t('contentPackage.numbering.preview.title')" :bordered="false">
-                <n-alert type="info" style="margin-bottom: 1rem;">
-                  <template #icon>
-                    <n-icon :component="InformationCircleOutline" />
-                  </template>
-                  {{ $t('contentPackage.numbering.preview.description') }}
-                </n-alert>
-
-                <div class="plan-summary">
-                  <n-descriptions :column="2" bordered style="margin-bottom: 1rem;">
-                    <n-descriptions-item :label="$t('contentPackage.numbering.preview.totalCards')">
-                      <n-tag type="info" size="small">{{ numberingPlan.length }} 张</n-tag>
-                    </n-descriptions-item>
-                    <n-descriptions-item :label="$t('contentPackage.numbering.preview.numberRange')">
-                      <n-tag type="success" size="small">
-                        {{ numberingPlan[0]?.card_number }} - {{ numberingPlan[numberingPlan.length - 1]?.card_number }}
-                      </n-tag>
-                    </n-descriptions-item>
-                  </n-descriptions>
-                </div>
-
-                <!-- 编号方案表格 -->
-                <n-scrollbar style="max-height: 400px;">
-                  <n-data-table
-                    :columns="numberingTableColumns"
-                    :data="numberingPlan"
-                    :pagination="false"
-                    :bordered="true"
-                    size="small"
-                  />
-                </n-scrollbar>
-
-                <template #action>
-                  <n-space>
-                    <n-button @click="clearNumberingPlan">
-                      {{ $t('contentPackage.numbering.actions.cancelPlan') }}
-                    </n-button>
-                    <n-button type="primary" @click="applyNumberingPlan" :loading="applyingPlan">
-                      <template #icon>
-                        <n-icon :component="SaveOutline" />
-                      </template>
-                      {{ $t('contentPackage.numbering.actions.applyPlan') }}
-                    </n-button>
-                  </n-space>
-                </template>
-              </n-card>
-            </div>
-
-            <!-- 编号日志 -->
-            <div v-if="numberingLogs.length > 0" class="numbering-logs">
-              <n-card :title="$t('contentPackage.numbering.logs.title')" :bordered="false">
-                <n-scrollbar style="max-height: 200px;">
-                  <div class="logs-container">
-                    <div v-for="(log, index) in numberingLogs" :key="index" class="log-item">
-                      <n-text>{{ log }}</n-text>
-                    </div>
-                  </div>
-                </n-scrollbar>
-              </n-card>
-            </div>
-          </div>
+          <PackageLayoutEditor ref="layoutEditor" :pack="packageData" @saved="onLayoutSaved" />
         </n-tab-pane>
 
         <!-- 线上导出标签页 -->
         <n-tab-pane name="export-online" :tab="$t('contentPackage.editor.tabs.onlineExport')">
           <div class="export-panel">
-            <h4>{{$t('contentPackage.editor.tabs.onlineExport')}}</h4>
-
-            <!-- TTS导出区域 -->
+            <div class="export-heading">
+              <h4>{{ t('contentPackage.editor.tabs.onlineExport') }}</h4>
+              <span>{{ t('contentPackage.export.tts.cardCount') }} · {{ packageData.cards?.length || 0 }}</span>
+            </div>
             <div class="export-content">
-              <n-card :title="$t('contentPackage.export.tts.title')" :bordered="false">
-                <template #header-extra>
-                  <n-tag type="info" size="small">Tabletop Simulator</n-tag>
-                </template>
-
-                <div class="tts-export-info">
-                  <n-alert type="info" style="margin-bottom: 1rem;">
-                    <template #icon>
-                      <n-icon :component="ConstructOutline" />
-                    </template>
-                    {{ $t('contentPackage.export.tts.description') }}
-                  </n-alert>
-
-                  <n-descriptions :column="2" bordered style="margin-bottom: 1.5rem;">
-                    <n-descriptions-item :label="$t('contentPackage.export.tts.packageName')">
-                      <n-text strong>{{ packageData.meta?.name || t('contentPackage.common.unnamedPackage') }}</n-text>
-                    </n-descriptions-item>
-                    <n-descriptions-item :label="$t('contentPackage.export.tts.cardCount')">
-                      <n-tag type="info" size="small">{{ packageData.cards?.length || 0 }} 张</n-tag>
-                    </n-descriptions-item>
-                    <n-descriptions-item :label="$t('contentPackage.export.tts.cardsWithImages')">
-                      <n-tag type="success" size="small">{{ cardsWithAnyUrls.length }} 张</n-tag>
-                    </n-descriptions-item>
-                    <n-descriptions-item :label="$t('contentPackage.export.tts.exportStatus')">
-                      <n-tag :type="canExportToTts ? 'success' : 'warning'" size="small">
-                        {{ canExportToTts ? t('contentPackage.export.tts.canExport') : t('contentPackage.export.tts.needImages') }}
-                      </n-tag>
-                    </n-descriptions-item>
-                  </n-descriptions>
-
-                  <!-- 卡牌状态列表 -->
-                  <div v-if="packageData.cards && packageData.cards.length > 0" class="tts-cards-status">
-                    <h5>{{ $t('contentPackage.export.tts.cardExportStatus') }}</h5>
-                    <n-scrollbar style="max-height: 200px;">
-                      <div class="tts-cards-list">
-                        <div v-for="card in packageData.cards" :key="card.filename" class="tts-card-item">
-                          <div class="tts-card-info">
-                            <n-text>{{ card.filename }}</n-text>
-                            <n-tag :type="getCardExportStatus(card).type" size="tiny" style="margin-left: 0.5rem;">
-                              {{ getCardExportStatus(card).text }}
-                            </n-tag>
-                          </div>
-                          <n-icon :component="getCardExportStatus(card).icon" :color="getCardExportStatus(card).color"
-                            size="16" />
-                        </div>
-                      </div>
-                    </n-scrollbar>
-                  </div>
-                </div>
-
-                <template #action>
-                  <n-space>
-                    <n-button type="primary" @click="exportToTts" :loading="exportingToTts" :disabled="!canExportToTts">
-                      <template #icon>
-                        <n-icon :component="DownloadOutline" />
-                      </template>
-                      {{ t('contentPackage.export.tts.exportTTSItems') }}
-                    </n-button>
-                  </n-space>
-                </template>
-              </n-card>
-
-              <!-- ArkhamDB导出区域 -->
-              <n-card :title="$t('contentPackage.export.arkhamdb.title')" :bordered="false" style="margin-top: 1.5rem;">
-                <template #header-extra>
-                  <n-tag type="success" size="small">arkham.build</n-tag>
-                </template>
-
-                <div class="arkhamdb-export-info">
-                  <n-alert type="success" style="margin-bottom: 1rem;">
-                    <template #icon>
-                      <n-icon :component="DownloadOutline" />
-                    </template>
-                    {{ $t('contentPackage.export.arkhamdb.description') }}
-                  </n-alert>
-
-                  <n-descriptions :column="2" bordered style="margin-bottom: 1.5rem;">
-                    <n-descriptions-item :label="$t('contentPackage.export.arkhamdb.packageName')">
-                      <n-text strong>{{ packageData.meta?.name || t('contentPackage.common.unnamedPackage') }}</n-text>
-                    </n-descriptions-item>
-                    <n-descriptions-item :label="$t('contentPackage.export.arkhamdb.cardCount')">
-                      <n-tag type="info" size="small">{{ packageData.cards?.length || 0 }} 张</n-tag>
-                    </n-descriptions-item>
-                    <n-descriptions-item :label="$t('contentPackage.export.arkhamdb.packageCode')">
-                      <n-tag type="warning" size="small">{{ packageData.meta?.code || t('contentPackage.common.unknown') }}</n-tag>
-                    </n-descriptions-item>
-                    <n-descriptions-item :label="$t('contentPackage.export.arkhamdb.exportStatus')">
-                      <n-tag type="success" size="small">
-                        {{ t('contentPackage.export.arkhamdb.alwaysExportable') }}
-                      </n-tag>
-                    </n-descriptions-item>
-                  </n-descriptions>
-
-                  <div class="arkhamdb-description">
-                    <h5>{{ $t('contentPackage.export.arkhamdb.exportDescription') }}</h5>
-                    <n-space vertical size="small">
-                      <n-text depth="3" v-for="(detail, index) in $tm('contentPackage.export.arkhamdb.exportDetails')" :key="index">
-                        {{ $rt(detail) }}
-                      </n-text>
-                    </n-space>
-                  </div>
-                </div>
-
-                <template #action>
-                  <n-space>
-                    <n-button type="success" @click="exportToArkhamdb" :loading="exportingToArkhamdb">
-                      <template #icon>
-                        <n-icon :component="DownloadOutline" />
-                      </template>
-                      {{ t('contentPackage.export.arkhamdb.exportArkhamDB') }}
-                    </n-button>
-                  </n-space>
-                </template>
-              </n-card>
-
-              <!-- 导出日志对话框 -->
-              <n-modal v-model:show="showExportLogsDialog" preset="dialog" :title="$t('contentPackage.export.tts.exportLogs')" style="width: 800px;">
-                <div class="export-logs-content">
-                  <n-scrollbar style="max-height: 400px;">
-                    <div class="logs-container">
-                      <div v-for="(log, index) in exportLogs" :key="index" :class="['log-item', getLogItemClass(log)]">
-                        <n-text>{{ log }}</n-text>
+              <section class="export-row">
+                <div class="format-info">
+                  <h5>{{ t('contentPackage.export.tts.title') }}</h5>
+                  <p>{{ t('contentPackage.export.tts.description') }}</p>
+                  <n-text v-if="packageData.cards?.some(card => card.layout_image_dirty)" type="warning">
+                    {{ t('contentPackage.export.tts.outdatedHint') }}
+                  </n-text>
+                  <details v-if="packageData.cards?.length">
+                    <summary>{{ t('contentPackage.export.tts.cardExportStatus') }}</summary>
+                    <div class="tts-cards-list">
+                      <div v-for="card in packageData.cards" :key="card.filename" class="tts-card-item">
+                        <span>{{ card.filename }}</span>
+                        <n-tag :type="getCardExportStatus(card).type" size="small">{{ getCardExportStatus(card).text }}</n-tag>
                       </div>
                     </div>
-                  </n-scrollbar>
+                  </details>
                 </div>
-                <template #action>
-                  <n-space>
-                    <n-button @click="showExportLogsDialog = false">{{ t('contentPackage.export.tts.close') }}</n-button>
-                    <n-button v-if="exportResult?.tts_path" type="primary" @click="openTtsFileLocation">
-                      {{ t('contentPackage.export.tts.openFolder') }}
-                    </n-button>
+                <div class="export-state" :class="{ missing: !canExportToTts }">
+                  <strong>{{ canExportToTts ? t('contentPackage.export.tts.canExport') : t('contentPackage.export.tts.needImages') }}</strong>
+                  <span>{{ t('contentPackage.export.tts.cardsWithImages') }} · {{ cardsWithBothUrls.length }} / {{ packageData.cards?.length || 0 }}</span>
+                </div>
+                <n-button type="primary" :loading="exportingToTts" :disabled="!canExportToTts" @click="exportToTts">
+                  <template #icon><n-icon :component="DownloadOutline" /></template>
+                  {{ t('contentPackage.export.tts.exportTTSItems') }}
+                </n-button>
+              </section>
+
+              <section v-for="kind in exportFormats" :key="kind" class="export-row">
+                <div class="format-info">
+                  <h5>{{ t(`contentPackage.export.${kind}.title`) }}</h5>
+                  <p>{{ t(`contentPackage.export.${kind}.description`) }}</p>
+                  <n-checkbox v-if="kind === 'arkhambuild'" v-model:checked="exportOnlyJson" :disabled="exportingToArkhambuild"
+                    :title="t('contentPackage.export.arkhambuild.onlyJsonHint')">
+                    {{ t('contentPackage.export.arkhambuild.onlyJson') }}
+                  </n-checkbox>
+                  <details>
+                    <summary>{{ t(`contentPackage.export.${kind}.exportDescription`) }}</summary>
+                    <p v-for="(detail, index) in $tm(`contentPackage.export.${kind}.exportDetails`)" :key="index">
+                      {{ $rt(detail) }}
+                    </p>
+                  </details>
+                </div>
+                <div class="export-state">
+                  <strong>{{ t(`contentPackage.export.${kind}.alwaysExportable`) }}</strong>
+                  <span v-if="kind === 'arkhambuild'">{{ exportOnlyJson ? t('contentPackage.export.arkhambuild.skipImages') : imageDirectory }}</span>
+                  <span v-else>JSON · ArkhamDB</span>
+                </div>
+                <n-button v-if="kind === 'arkhamdb'" type="primary" :loading="exportingToArkhamdb" :disabled="exportingToArkhambuild" @click="exportToArkhamdb">
+                  <template #icon><n-icon :component="DownloadOutline" /></template>
+                  {{ t('contentPackage.export.arkhamdb.exportArkhamDB') }}
+                </n-button>
+                <n-button v-else type="primary" :loading="exportingToArkhambuild" :disabled="exportingToArkhamdb" @click="exportToArkhambuild">
+                  <template #icon><n-icon :component="DownloadOutline" /></template>
+                  {{ t('contentPackage.export.arkhambuild.exportArkhambuild') }}
+                </n-button>
+              </section>
+
+              <section class="export-row">
+                <div class="format-info">
+                  <h5>{{ t('contentPackage.export.modPack.title') }}</h5>
+                  <p>{{ t('contentPackage.export.modPack.description') }}</p>
+                  <n-space size="small" wrap style="margin-top: 8px;">
+                    <n-select
+                      v-model:value="modPackKind"
+                      size="small"
+                      style="width: 150px;"
+                      :options="modPackKindOptions"
+                      :disabled="exportingToModPack"
+                    />
+                    <n-select
+                      v-if="modPackKind !== 'investigator'"
+                      v-model:value="modStoryKind"
+                      size="small"
+                      style="width: 140px;"
+                      :options="modStoryKindOptions"
+                      :disabled="exportingToModPack"
+                    />
+                    <n-input
+                      v-model:value="modPackVersion"
+                      size="small"
+                      style="width: 110px;"
+                      :placeholder="t('contentPackage.export.modPack.versionPlaceholder')"
+                      :disabled="exportingToModPack"
+                    />
+                    <n-input
+                      v-model:value="modPackGroup"
+                      size="small"
+                      style="width: 150px;"
+                      :placeholder="t('contentPackage.export.modPack.groupPlaceholder')"
+                      :disabled="exportingToModPack"
+                    />
                   </n-space>
-                </template>
-              </n-modal>
+                  <n-input
+                    v-model:value="modPackSyncDir"
+                    size="small"
+                    style="margin-top: 8px; max-width: 440px;"
+                    :placeholder="t('contentPackage.export.modPack.syncDirPlaceholder')"
+                    clearable
+                    :disabled="exportingToModPack"
+                  />
+                </div>
+                <div class="export-state">
+                  <strong>{{ t('contentPackage.export.modPack.alwaysExportable') }}</strong>
+                  <span>ARKPACK1 · .pack</span>
+                </div>
+                <n-button type="primary" :loading="exportingToModPack" :disabled="exportingToArkhamdb || exportingToArkhambuild" @click="exportToModPack">
+                  <template #icon><n-icon :component="DownloadOutline" /></template>
+                  {{ t('contentPackage.export.modPack.button') }}
+                </n-button>
+              </section>
+
+              <section class="export-row">
+                <div class="format-info">
+                  <h5>{{ uiText('标准化导出与通用推送', 'Standard Export & Generic Push') }}</h5>
+                  <p>{{ uiText('整包导出标准 ZIP（pack.json + cards.json + cards/），或按自定义 Target Profile 推送给任意下游引擎 / Webhook。', 'Export standard ZIP (pack.json + cards.json + cards/) or push via customizable Target Profiles to any downstream endpoint.') }}</p>
+                </div>
+                <div class="export-state">
+                  <strong>{{ uiText('跨平台通用', 'Decoupled') }}</strong>
+                  <span>ZIP · Push v1</span>
+                </div>
+                <n-space :size="8" vertical>
+                  <n-button type="primary" :disabled="!packageData.cards?.length" @click="openPackageStandardModal('package', 'export')">
+                    <template #icon><n-icon :component="StandardExportIcon" /></template>
+                    {{ uiText('标准 ZIP 导出', 'Export ZIP') }}
+                  </n-button>
+                  <n-button secondary :disabled="!packageData.cards?.length" @click="openPackageStandardModal('package', 'push')">
+                    <template #icon><n-icon :component="PushGatewayIcon" /></template>
+                    {{ uiText('推送到目标', 'Push to Target') }}
+                  </n-button>
+                </n-space>
+              </section>
+
+              <StandardExportPushModal
+                v-model:show="showPackageStandardModal"
+                :mode="packageStandardMode"
+                :initial-tab="packageStandardTab"
+                :card-paths="packageStandardMode === 'multi' ? selectedPackageCardPaths : []"
+                :package-path="packageData.path || null"
+              />
 
               <!-- ArkhamDB导出日志对话框 -->
-              <n-modal v-model:show="showArkhamdbExportLogsDialog" preset="dialog" :title="$t('contentPackage.export.arkhamdb.exportLogs')" style="width: 800px;">
+              <n-modal v-model:show="showArkhamdbExportLogsDialog" preset="dialog" :title="exportDialogTitle" style="width: min(800px, 94vw);">
                 <div class="export-logs-content">
                   <n-scrollbar style="max-height: 400px;">
                     <div class="logs-container">
@@ -648,6 +579,9 @@
                 <template #action>
                   <n-space>
                     <n-button @click="showArkhamdbExportLogsDialog = false">{{ t('contentPackage.export.arkhamdb.close') }}</n-button>
+                    <n-button v-if="arkhamdbExportResult?.image_stats?.output_dir && !packageData.meta?.arkhamhorror_homebrew_root" @click="openImageDirectory">
+                      {{ t('contentPackage.export.arkhambuild.openImages') }}
+                    </n-button>
                     <n-button v-if="arkhamdbExportResult?.output_path" type="success" @click="openArkhamdbFileLocation">
                       {{ t('contentPackage.export.arkhamdb.openFolder') }}
                     </n-button>
@@ -843,6 +777,18 @@
       <n-form ref="editFormRef" :model="editForm" :rules="editRules" label-placement="left" label-width="100px">
         <n-form-item path="name" :label="$t('contentPackage.editor.fields.name')">
           <n-input v-model:value="editForm.name" :placeholder="$t('contentPackage.editor.editMeta.namePlaceholder')"
+            clearable />
+        </n-form-item>
+        <n-form-item path="slug" :label="$t('contentPackage.editor.fields.slug')">
+          <n-input v-model:value="editForm.slug" :placeholder="$t('contentPackage.editor.editMeta.slugPlaceholder')"
+            clearable />
+        </n-form-item>
+        <n-form-item path="arkhambuild_image_base" :label="$t('contentPackage.editor.fields.arkhambuildImageBase')">
+          <n-input v-model:value="editForm.arkhambuild_image_base" :placeholder="$t('contentPackage.editor.editMeta.arkhambuildImageBasePlaceholder')"
+            clearable />
+        </n-form-item>
+        <n-form-item path="arkhamhorror_homebrew_root" :label="$t('contentPackage.editor.fields.arkhamhorrorHomebrewRoot')">
+          <n-input v-model:value="editForm.arkhamhorror_homebrew_root" :placeholder="$t('contentPackage.editor.editMeta.arkhamhorrorHomebrewRootPlaceholder')"
             clearable />
         </n-form-item>
         <n-form-item path="description" :label="$t('contentPackage.editor.fields.description')">
@@ -1052,11 +998,40 @@
         </n-space>
       </template>
     </n-modal>
+    <!-- 导出日志对话框 -->
+    <n-modal v-model:show="showExportLogsDialog" preset="dialog" :title="$t('contentPackage.export.tts.exportLogs')" style="width: min(800px, 94vw);">
+      <div class="export-logs-content">
+        <n-scrollbar style="max-height: 400px;">
+          <div class="logs-container">
+            <div v-for="(log, index) in exportLogs" :key="index" :class="['log-item', getLogItemClass(log)]">
+              <n-text>{{ log }}</n-text>
+            </div>
+          </div>
+          <SteamUploadGuide v-if="exportResult && hasStagedImages" />
+          <details v-if="exportResult?.logs?.length">
+            <summary>{{ t('contentPackage.upload.dialog.details') }}</summary>
+            <div v-for="(entry, index) in exportResult.logs" :key="index">{{ entry }}</div>
+          </details>
+        </n-scrollbar>
+      </div>
+      <template #action>
+        <n-space>
+          <n-button @click="showExportLogsDialog = false">{{ t('contentPackage.export.tts.close') }}</n-button>
+          <n-button v-if="exportResult?.local_path" type="primary" @click="openTtsFileLocation">
+            {{ t('contentPackage.export.tts.openFolder') }}
+          </n-button>
+        </n-space>
+      </template>
+    </n-modal>
+
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onMounted } from 'vue';
+import SteamUploadGuide from './SteamUploadGuide.vue';
+import { isLocalImage, isRemoteImage, isStagedImage } from '@/utils/ttsImages';
+import { readPosition, remember } from '@/utils/workspaceSession';
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import {
   useMessage,
   type FormInst,
@@ -1069,7 +1044,7 @@ import {
   SaveOutline,
   ImageOutline,
   OpenOutline,
-  ConstructOutline,
+
   DownloadOutline,
   CloudUploadOutline,
   CloudOutline,
@@ -1087,16 +1062,24 @@ import {
 } from '@vicons/ionicons5';
 import type { ContentPackageFile, PackageType, ContentPackageCard, EncounterSet } from '@/types/content-package';
 import { getPackageTypeOptions, getLanguageOptions, getStatusOptions } from '@/types/content-package';
-import { WorkspaceService } from '@/api';
+import PackageLayoutEditor from './PackageLayoutEditor.vue';
+import { packageImageId } from '@/types/content-package';
+import { selectedCardPaths, type CardSelection } from '@/utils/packageFiles';
+import { TtsExportService, WorkspaceService } from '@/api';
 import { CardService } from '@/api/card-service';
 import { ConfigService } from '@/api/config-service';
 import { ImageHostService } from '@/api/image-host-service';
 import { ContentPackageService } from '@/api/content-package-service';
+import { uiText } from '@/locales';
+import StandardExportPushModal from './StandardExportPushModal.vue';
+import { PushGatewayIcon, StandardExportIcon } from './icons/StandardExportIcons';
+import type { SelectionMode } from '@/types/standard-export';
 import { v4 as uuidv4 } from 'uuid';
 import CardFileBrowser from '@/components/CardFileBrowser.vue';
 import UniversalUploadDialog from './UniversalUploadDialog.vue';
 
 interface Props {
+  languageOptions?: { label: string; value: string }[];
   package: ContentPackageFile;
   saving: boolean;
 }
@@ -1104,6 +1087,7 @@ interface Props {
 interface Emits {
   (e: 'save'): void;
   (e: 'update:package', value: ContentPackageFile): void;
+  (e: 'open-card', filename: string): void;
 }
 
 interface UploadFailPayload {
@@ -1117,6 +1101,11 @@ interface UploadFailPayload {
 
 const props = defineProps<Props>();
 const emit = defineEmits<Emits>();
+
+// 打开卡牌编辑页（由父级跳转到工作区主页面并选中该卡）
+const emitOpenCard = (filename: string) => {
+  if (filename) emit('open-card', filename);
+};
 
 const message = useMessage();
 const { t } = useI18n();
@@ -1136,7 +1125,9 @@ const uploadDialogRef = ref<any>(null);
 // 是否批量上传“已修改”卡牌
 const isBatchModifiedUpload = ref(false);
 // 记住当前标签页，避免上传返回后跳回基础信息
-const activeTab = ref<'info' | 'cards' | 'encounters' | string>('info');
+const packageView = readPosition();
+const activeTab = ref(packageView?.pack === props.package.path ? packageView?.packTab || 'info' : 'info');
+watch(activeTab, packTab => remember({ packTab }), { flush: 'sync' });
 
 // 上传会话隔离：在打开上传页瞬间冻结包配置，避免切包导致上传写错目标包
 const uploadConfigSnapshot = ref<any>(null);
@@ -1187,18 +1178,13 @@ const batchEncounterUploading = ref(false);
 const batchEncounterUploadProgress = ref(0);
 const batchEncounterUploadStatus = ref('');
 
-// 自动编号相关状态
-const numberingStartNumber = ref(1);
-const numberingNoEncounterPosition = ref<'before' | 'after'>('before');
-const numberingFooterCopyright = ref('');
-const numberingFooterIconPath = ref('');
-const numberingPlan = ref<any[]>([]);
-const numberingLogs = ref<string[]>([]);
-const generatingPlan = ref(false);
-const applyingPlan = ref(false);
-
-// 底标图标选项
-const footerIconOptions = ref<Array<{ label: string; value: string }>>([]);
+const layoutEditor = ref<InstanceType<typeof PackageLayoutEditor>>()
+const beforeTabChange = async () => !layoutEditor.value?.dirty() || await layoutEditor.value.save()
+const onLayoutSaved = (pack: ContentPackageFile) => {
+  abortPreviewGeneration()
+  cardStatusMap.value.clear()
+  packageData.value = pack
+}
 
 // TTS导出状态
 const exportingToTts = ref(false);
@@ -1208,9 +1194,64 @@ const exportResult = ref<any>(null);
 
 // ArkhamDB导出状态
 const exportingToArkhamdb = ref(false);
+const exportingToArkhambuild = ref(false)
+// 只导出 JSON（不导出卡图）
+const exportFormats = ['arkhamdb', 'arkhambuild'] as const;
+const exportOnlyJson = ref(false);
+const exportDialogTitle = ref('');
+const imageDirectory = computed(() => {
+  const meta = packageData.value?.meta;
+  const slug = meta?.slug || meta?.code || '';
+  return meta?.arkhamhorror_homebrew_root ? `${meta.arkhamhorror_homebrew_root}/${slug}/img/cards/` : `avif_cards/${slug}/`;
+});
 const showArkhamdbExportLogsDialog = ref(false);
 const arkhamdbExportLogs = ref<string[]>([]);
 const arkhamdbExportResult = ref<any>(null);
+
+// MOD内容包 (.pack / ARKPACK1) 导出状态
+const exportingToModPack = ref(false);
+const modPackKind = ref<'auto' | 'story' | 'investigator'>('auto');
+const modStoryKind = ref<'campaign' | 'standalone' | 'challenge' | 'variant'>('campaign');
+const modPackVersion = ref('0.1.0');
+const modPackSyncDir = ref('');
+const modPackGroup = ref('');
+const showPackageStandardModal = ref(false);
+const packageStandardMode = ref<SelectionMode>('package');
+const packageStandardTab = ref<'export' | 'push'>('export');
+const cardFilterQuery = ref('');
+const cardMultiSelectMode = ref(false);
+const selectedPackageCardPaths = ref<string[]>([]);
+
+function openPackageStandardModal(mode: SelectionMode, tab: 'export' | 'push') {
+  packageStandardMode.value = mode;
+  packageStandardTab.value = tab;
+  showPackageStandardModal.value = true;
+}
+
+function togglePackageCardSelection(filename: string, checked: boolean) {
+  if (checked) {
+    if (!selectedPackageCardPaths.value.includes(filename)) {
+      selectedPackageCardPaths.value = [...selectedPackageCardPaths.value, filename];
+    }
+  } else {
+    selectedPackageCardPaths.value = selectedPackageCardPaths.value.filter((p) => p !== filename);
+  }
+}
+
+function selectAllFilteredPackageCards() {
+  selectedPackageCardPaths.value = filteredSortedCards.value.map((c) => c.filename);
+}
+const modPackKindOptions = computed(() => [
+  { label: t('contentPackage.export.modPack.kinds.auto'), value: 'auto' },
+  { label: t('contentPackage.export.modPack.kinds.story'), value: 'story' },
+  { label: t('contentPackage.export.modPack.kinds.investigator'), value: 'investigator' },
+]);
+const modStoryKindOptions = computed(() => [
+  { label: t('contentPackage.export.modPack.storyKinds.campaign'), value: 'campaign' },
+  { label: t('contentPackage.export.modPack.storyKinds.standalone'), value: 'standalone' },
+  { label: t('contentPackage.export.modPack.storyKinds.challenge'), value: 'challenge' },
+  { label: t('contentPackage.export.modPack.storyKinds.variant'), value: 'variant' },
+]);
 
 // PNP导出状态
 const exportingToPnp = ref(false);
@@ -1313,6 +1354,8 @@ const cardStatusMap = ref<Map<string, {
   generationError?: string;
   contentHash?: string;
   modified?: boolean;
+  name?: string;
+  cardNumber?: string;
 }>>(new Map());
 
 // 用于触发依赖卡牌状态的计算属性/模板重新渲染的版本号
@@ -1346,15 +1389,28 @@ const sortedCards = computed(() => {
   return arr;
 });
 
+const filteredSortedCards = computed(() => {
+  const q = cardFilterQuery.value.trim().toLowerCase();
+  if (!q) return sortedCards.value;
+  return sortedCards.value.filter((card) => {
+    const status: any = getCardStatus(card.filename);
+    const hay = `${status?.name || ''} ${status?.cardNumber || ''} ${card.filename}`.toLowerCase();
+    return hay.includes(q);
+  });
+});
+
 // 编辑表单数据
 const editForm = ref({
   name: '',
+  slug: '',
+  arkhambuild_image_base: '',
+  arkhamhorror_homebrew_root: '',
   description: '',
   author: '',
   external_link: '',
   banner_url: '',
   banner_base64: '',
-  language: 'zh' as 'zh' | 'en',
+  language: 'zh',
   types: [] as PackageType[],
   status: 'final' as 'draft' | 'alpha' | 'beta' | 'complete' | 'final'
 });
@@ -1366,7 +1422,9 @@ const packageData = computed({
 });
 
 // 中止预览生成队列
+let previewGeneration = 0;
 const abortPreviewGeneration = () => {
+  previewGeneration++;
   previewGenerationQueue.value = [];
   isGeneratingPreview.value = false;
 
@@ -1376,7 +1434,7 @@ const abortPreviewGeneration = () => {
       cardStatusMap.value.set(filename, {
         ...status,
         isGenerating: false,
-        generationError: t('contentPackage.cards.status.generationStopped')
+        generationError: undefined
       });
     }
   }
@@ -1435,7 +1493,11 @@ const getTypeTagColor = (type: PackageType): string => {
 
 // 本地化的选项计算属性
 const localizedPackageTypeOptions = computed(() => getPackageTypeOptions(t));
-const localizedLanguageOptions = computed(() => getLanguageOptions(t));
+const localizedLanguageOptions = computed(() => props.languageOptions ?? getLanguageOptions(t));
+const languageLabel = computed(() => {
+  const code = packageData.value?.meta?.language || 'zh';
+  return localizedLanguageOptions.value.find(item => item.value === code)?.label || code;
+});
 const localizedStatusOptions = computed(() => getStatusOptions(t));
 
 // 获取状态标签文本
@@ -1474,8 +1536,10 @@ const openExternalLink = () => {
 
 // 处理保存
 const handleSave = () => {
-  emit('save', false);
-};
+  if (activeTab.value === 'numbering') return layoutEditor.value?.save()
+  emit('save', false)
+}
+defineExpose({handleSave, beforeTabChange})
 
 // 处理编辑封面上传
 const handleEditBannerUpload = async (data: { file: UploadFileInfo, fileList: UploadFileInfo[] }) => {
@@ -1533,6 +1597,9 @@ const saveMetaChanges = () => {
         meta: {
           ...packageData.value?.meta,
           name: editForm.value.name,
+          slug: editForm.value.slug,
+          arkhambuild_image_base: editForm.value.arkhambuild_image_base,
+          arkhamhorror_homebrew_root: editForm.value.arkhamhorror_homebrew_root,
           description: editForm.value.description,
           author: editForm.value.author,
           language: editForm.value.language,
@@ -1545,6 +1612,12 @@ const saveMetaChanges = () => {
         banner_base64: editForm.value.banner_base64 || packageData.value?.banner_base64
       };
 
+      if (packageData.value?.meta?.language !== updatedPackage.meta.language) {
+        updatedPackage.cards = (updatedPackage.cards ?? []).map(card => ({
+          ...card, layout_image_dirty: true, uploaded_hash: undefined
+        }));
+        if (updatedPackage.cards.length) message.info(t('contentPackage.export.tts.outdatedHint'));
+      }
       emit('update:package', updatedPackage);
       closeEditDialog();
       message.success(t('contentPackage.editor.editMeta.saveSuccess'));
@@ -1565,6 +1638,9 @@ const closeEditDialog = () => {
 const openEditDialog = () => {
   editForm.value = {
     name: packageData.value?.meta?.name || '',
+    slug: packageData.value?.meta?.slug || '',
+    arkhambuild_image_base: packageData.value?.meta?.arkhambuild_image_base || '',
+    arkhamhorror_homebrew_root: packageData.value?.meta?.arkhamhorror_homebrew_root || '',
     description: packageData.value?.meta?.description || '',
     author: packageData.value?.meta?.author || '',
     language: packageData.value?.meta?.language || 'zh',
@@ -1620,21 +1696,13 @@ const getCardStatus = (filename: string) => {
 // 卡牌管理相关方法
 
 // 处理添加卡牌
-const handleAddCards = async (items: any[]) => {
+const handleAddCards = async (items: CardSelection[]) => {
   try {
+    const tree = items.some(item => item.type === 'directory')
+      ? (await WorkspaceService.getFileTree(false)).fileTree : undefined;
     const newCards: ContentPackageCard[] = [];
-
-    // 处理选中的项目（文件夹和文件）
-    for (const item of items) {
-      if (item.type === 'directory') {
-        // 如果是文件夹，递归获取所有.card文件
-        const folderCards = await getCardsFromFolder(item.path);
-        newCards.push(...folderCards);
-      } else if (item.type === 'card') {
-        // 如果是单个文件，读取版本信息
-        const cardInfo = await getCardInfo(item.path);
-        newCards.push(cardInfo);
-      }
+    for (const path of selectedCardPaths(items, tree)) {
+      newCards.push(await getCardInfo(path));
     }
 
     // 合并到现有卡牌列表（增强去重）
@@ -1704,59 +1772,9 @@ const handleAddCards = async (items: any[]) => {
       }
     });
 
-    // 开始生成预览图（仅对version 2.0的卡牌，只生成新添加的）
-    const newlyAddedCards = newCards.filter(card =>
-      card.version === '2.0' && addedCards.includes(card.filename)
-    );
-    startPreviewGeneration(newlyAddedCards);
   } catch (error) {
     console.error('添加卡牌失败:', error);
     message.error(t('contentPackage.messages.addCardFailed'));
-  }
-};
-
-// 从文件夹获取所有卡牌
-const getCardsFromFolder = async (folderPath: string): Promise<ContentPackageCard[]> => {
-  try {
-    const response = await WorkspaceService.getFileTree(false);
-    const cards: ContentPackageCard[] = [];
-
-    const findCardsInFolder = (node: any): void => {
-      if (node.path === folderPath && node.children) {
-        // 找到目标文件夹，收集所有.card文件
-        node.children.forEach((child: any) => {
-          if (child.type === 'card' || (child.type === 'file' && child.label.endsWith('.card'))) {
-            const cardInfo = {
-              filename: child.path,
-              version: '1.0' // 默认版本，后续会更新
-            };
-            cards.push(cardInfo);
-          }
-        });
-      } else if (node.children) {
-        // 递归查找
-        node.children.forEach((child: any) => {
-          findCardsInFolder(child);
-        });
-      }
-    };
-
-    findCardsInFolder(response.fileTree);
-
-    // 读取每张卡牌的版本信息
-    for (const card of cards) {
-      try {
-        const versionInfo = await checkCardVersion(card.filename);
-        card.version = versionInfo.version;
-      } catch (error) {
-        card.version = '1.0';
-      }
-    }
-
-    return cards;
-  } catch (error) {
-    console.error('获取文件夹卡牌失败:', error);
-    return [];
   }
 };
 
@@ -1791,37 +1809,24 @@ const removeCard = (index: number) => {
 };
 
 // 检查卡牌是否有URL（云端或本地）
-const hasAnyUrls = (card: ContentPackageCard): boolean => {
-  return !!(card.front_url || card.back_url);
+const hasBothUrls = (card: ContentPackageCard): boolean => {
+  return !!(card.front_url?.trim() && card.back_url?.trim());
 };
 
-// 检查卡牌是否有云端URL
-const hasCloudUrls = (card: ContentPackageCard): boolean => {
-  const frontIsCloud = !!(card.front_url?.startsWith('http://') || card.front_url?.startsWith('https://'));
-  const backIsCloud = !!(card.back_url?.startsWith('http://') || card.back_url?.startsWith('https://'));
-  // 只有双面都是云端地址时才算云端状态
-  return frontIsCloud && backIsCloud;
-};
-
-// 检查卡牌是否有本地URL
-const hasLocalUrls = (card: ContentPackageCard): boolean => {
-  return !!(card.front_url?.startsWith('file:///') || card.back_url?.startsWith('file:///'));
-};
-
-// 遭遇组相关方法
-// 检查遭遇组是否有云端URL
-const hasCloudUrl = (encounter: EncounterSet): boolean => {
-  return !!(encounter.icon_url?.startsWith('http://') || encounter.icon_url?.startsWith('https://'));
-};
-
-// 检查遭遇组是否有本地URL
-const hasLocalUrl = (encounter: EncounterSet): boolean => {
-  return !!(encounter.icon_url?.startsWith('file:///'));
-};
+const hasCloudUrls = (card: ContentPackageCard) => isRemoteImage(card.front_url) && isRemoteImage(card.back_url);
+const hasLocalUrls = (card: ContentPackageCard) => isLocalImage(card.front_url) || isLocalImage(card.back_url);
+const hasCloudUrl = (encounter: EncounterSet) => isRemoteImage(encounter.icon_url);
+const hasLocalUrl = (encounter: EncounterSet) => isLocalImage(encounter.icon_url);
+const hasStagedImages = computed(() => {
+  const pkg = packageData.value;
+  return [pkg?.meta?.banner_url, pkg?.meta?.banner_box_url, pkg?.meta?.icon_url].some(isStagedImage)
+    || pkg?.cards?.some(card => isStagedImage(card.front_url) || isStagedImage(card.back_url))
+    || pkg?.encounter_sets?.some(encounter => isStagedImage(encounter.icon_url));
+});
 
 // 计算属性：检查是否可以导出到TTS
 const canExportToTts = computed(() => {
-  return cardsWithAnyUrls.value.length > 0;
+  return cardsWithBothUrls.value.length > 0 && cardsWithBothUrls.value.length === packageData.value?.cards?.length;
 });
 
 // 计算属性：获取已上传云端图片的卡牌
@@ -1830,14 +1835,17 @@ const cardsWithCloudUrls = computed(() => {
   return packageData.value.cards.filter(card => hasCloudUrls(card));
 });
 
-// 计算属性：获取有任意图片URL的卡牌（云端或本地）
-const cardsWithAnyUrls = computed(() => {
+// 计算属性：获取正反面都有图片URL的卡牌（云端或本地）
+const cardsWithBothUrls = computed(() => {
   if (!packageData.value?.cards) return [];
-  return packageData.value.cards.filter(card => hasAnyUrls(card));
+  return packageData.value.cards.filter(card => hasBothUrls(card));
 });
 
 // 获取卡牌导出状态
 const getCardExportStatus = (card: ContentPackageCard) => {
+  if (card.layout_image_dirty) return {
+    type: 'warning' as const, text: t('contentPackage.export.tts.outdated')
+  }
   if (hasCloudUrls(card)) {
     return {
       type: 'success' as const,
@@ -1850,7 +1858,7 @@ const getCardExportStatus = (card: ContentPackageCard) => {
       type: 'info' as const,
       text: t('contentPackage.upload.status.local'),
       icon: FolderOutline,
-      color: '#2080f0'
+      color: 'var(--blue)'
     };
   } else {
     return {
@@ -1964,61 +1972,6 @@ const uploadConfig = computed(() => {
   };
 });
 
-// 自动编号表格列定义
-const numberingTableColumns = computed(() => [
-  {
-    title: t('contentPackage.numbering.table.cardNumber'),
-    key: 'card_number',
-    width: 80,
-    align: 'center' as const
-  },
-  {
-    title: t('contentPackage.numbering.table.filename'),
-    key: 'filename',
-    width: 200,
-    ellipsis: {
-      tooltip: true
-    }
-  },
-  {
-    title: t('contentPackage.numbering.table.name'),
-    key: 'name',
-    width: 150,
-    ellipsis: {
-      tooltip: true
-    }
-  },
-  {
-    title: t('contentPackage.numbering.table.type'),
-    key: 'type',
-    width: 100
-  },
-  {
-    title: t('contentPackage.numbering.table.encounterGroup'),
-    key: 'encounter_group',
-    width: 120,
-    render: (row: any) => {
-      return row.encounter_group || '-';
-    }
-  },
-  {
-    title: t('contentPackage.numbering.table.encounterGroupNumber'),
-    key: 'encounter_group_number',
-    width: 100,
-    align: 'center' as const,
-    render: (row: any) => {
-      return row.encounter_group_number || '-';
-    }
-  },
-  {
-    title: t('contentPackage.numbering.table.quantity'),
-    key: 'quantity',
-    width: 60,
-    align: 'center' as const
-  }
-]);
-
-// 计算属性：检查是否有任何上传正在进行
 const isAnyUploading = computed(() => {
   return isBannerUploading.value || isCardUploading.value || isEncounterUploading.value ||
          batchUploading.value || batchEncounterUploading.value;
@@ -2132,11 +2085,12 @@ const getUploadPageTitle = (): string => {
       ? t('contentPackage.upload.title.batchUploadEncountersToCloud')
       : t('contentPackage.upload.title.uploadEncounterToCloud');
   }
-  return t('contentPackage.upload.title.upload');
+  return t('contentPackage.upload.dialog.selectImageHost');
 };
 
 // 获取上传按钮文本
 const getUploadButtonText = (): string => {
+  if (uploadDialogRef.value?.selectedHost === 'steam') return t('contentPackage.upload.dialog.stageAction');
   if (isCurrentUploadBatch.value) {
     return t('contentPackage.upload.action.startConfiguration', { count: currentUploadItems.value.length });
   }
@@ -2166,7 +2120,7 @@ const triggerUpload = () => {
 };
 
 // 处理上传确认
-const handleUploadConfirm = (updatedPackage: any) => {
+const handleUploadConfirm = (updatedPackage: any, host: string) => {
   // 保险丝：若存在上传快照，则强制将输出指向快照的包路径
   if (uploadConfigSnapshot.value?.path && updatedPackage) {
     updatedPackage.path = uploadConfigSnapshot.value.path;
@@ -2222,22 +2176,8 @@ const handleUploadConfirm = (updatedPackage: any) => {
   // 不自动关闭上传页面，让用户查看日志后手动返回
   // closeUploadPage();
 
-  // 显示成功消息
-  if (currentUploadType.value === 'banner') {
-    message.success(t('contentPackage.messages.bannerUploadSuccess'));
-  } else if (currentUploadType.value === 'card') {
-    if (isCurrentUploadBatch.value) {
-      message.success(t('contentPackage.messages.batchUploadSuccess', { count: currentUploadItems.value.length }));
-    } else {
-      message.success(t('contentPackage.messages.cardUploadSuccess'));
-    }
-  } else if (currentUploadType.value === 'encounter') {
-    if (isCurrentUploadBatch.value) {
-      message.success(t('contentPackage.encounters.success.batchUploadSuccess', { count: currentUploadItems.value.length }));
-    } else {
-      message.success(t('contentPackage.encounters.success.uploadSuccess'));
-    }
-  }
+  const status = host === 'steam' ? 'staged' : host === 'local' ? 'saved' : 'complete';
+  message.success(t('contentPackage.upload.dialog.' + status));
 };
 
 // 上传失败回调：清理对应 loading 并反馈更清晰的错误信息
@@ -2392,8 +2332,9 @@ const startBatchUpload = async () => {
         const parsedCard = JSON.parse(cardData);
 
         // 导出图片到工作目录
-        const savedFiles = await CardService.saveCardEnhanced(parsedCard, card.filename.replace('.card', ''), {
-          parentPath: '.cards',
+        const { saved_files: savedFiles } = await CardService.saveCardEnhanced(parsedCard, card.filename.replace('.card', ''), {
+          packagePath: props.package.path, cardFilename: card.filename,
+          parentPath: '.cards/' + packageImageId(props.package),
           format: 'JPG',
           quality: 95,
           rotateLandscape: true  // 内容包导出时自动旋转横向图片
@@ -2402,13 +2343,13 @@ const startBatchUpload = async () => {
         // 上传图片
         const uploadedUrls: { front?: string; back?: string } = {};
 
-        if (savedFiles.length > 0) {
+        if (savedFiles.front_url) {
           // 清理文件名，移除路径分隔符和特殊字符
-          const cleanCardName = card.filename.replace(/.*[\/\\]/, '').replace('.card', '');
+          const cleanCardName = packageImageId(props.package) + '_' + card.filename.replace(/.*[\/\\]/, '').replace('.card', '');
           const frontOnlineName = `${cleanCardName}_front`;
 
           const frontResult = await ImageHostService.smartUpload(
-            savedFiles[0],
+            savedFiles.front_url,
             selectedHost,
             frontOnlineName
           );
@@ -2417,18 +2358,25 @@ const startBatchUpload = async () => {
           }
         }
 
-        if (savedFiles.length > 1) {
+        if (savedFiles.back_url) {
           // 清理文件名，移除路径分隔符和特殊字符
-          const cleanCardName = card.filename.replace(/.*[\/\\]/, '').replace('.card', '');
+          const cleanCardName = packageImageId(props.package) + '_' + card.filename.replace(/.*[\/\\]/, '').replace('.card', '');
           const backOnlineName = `${cleanCardName}_back`;
 
           const backResult = await ImageHostService.smartUpload(
-            savedFiles[1],
+            savedFiles.back_url,
             selectedHost,
             backOnlineName
           );
           if (backResult.code === 0 && backResult.data?.url) {
             uploadedUrls.back = backResult.data.url;
+          }
+        } else {
+          const backCardType = parsedCard.back?.type || '';
+          if (backCardType === '玩家卡背') {
+            uploadedUrls.back = "https://steamusercontent-a.akamaihd.net/ugc/2342503777940352139/A2D42E7E5C43D045D72CE5CFC907E4F886C8C690/";
+          } else if (backCardType === '遭遇卡背') {
+            uploadedUrls.back = "https://steamusercontent-a.akamaihd.net/ugc/2342503777940351785/F64D8EFB75A9E15446D24343DA0A6EEF5B3E43DB/";
           }
         }
 
@@ -2438,6 +2386,7 @@ const startBatchUpload = async () => {
         if (cardIndex !== undefined && cardIndex >= 0) {
           updatedPackage.cards![cardIndex] = {
             ...updatedPackage.cards![cardIndex],
+            layout_image_dirty: undefined,
             front_url: uploadedUrls.front,
             back_url: uploadedUrls.back
           };
@@ -2488,6 +2437,9 @@ const startBatchUpload = async () => {
 const checkCardVersion = async (filename: string): Promise<{
   version: string;
   isV2: boolean;
+  contentHash?: string;
+  name?: string;
+  cardNumber?: string;
   error?: string;
 }> => {
   try {
@@ -2498,7 +2450,8 @@ const checkCardVersion = async (filename: string): Promise<{
     const isV2 = version === '2.0';
     const contentHash = parsed.content_hash;
     const name = parsed.name || '';
-    const cardNumber = parsed.card_number || parsed.card_sequence || '';
+    const cardNumber = packageData.value.cards?.find(c => c.filename === filename)?.layout?.card_number
+      ?? parsed.card_number ?? parsed.card_sequence ?? '';
 
     return {
       version,
@@ -2512,7 +2465,7 @@ const checkCardVersion = async (filename: string): Promise<{
     return {
       version: '1.0',
       isV2: false,
-      error: `读取文件失败: ${error.message}`,
+      error: `读取文件失败: ${error instanceof Error ? error.message : String(error)}`,
       contentHash: undefined,
       name: undefined,
       cardNumber: undefined
@@ -2522,6 +2475,7 @@ const checkCardVersion = async (filename: string): Promise<{
 
 // 刷新卡牌版本信息
 const refreshCardVersions = async () => {
+  const generation = previewGeneration;
   if (!packageData.value?.cards || packageData.value.cards.length === 0) {
     return;
   }
@@ -2534,16 +2488,20 @@ const refreshCardVersions = async () => {
     try {
       // 使用 checkCardVersion 函数来检查版本
       const versionInfo = await checkCardVersion(card.filename);
+      if (generation !== previewGeneration) return;
+      const previous = cardStatusMap.value.get(card.filename);
+      const preview = previous?.contentHash && previous.contentHash === versionInfo.contentHash
+        ? previous.previewImage : undefined;
 
       const uploadedHash = (card as any).uploaded_hash;
       // 规则：有 content_hash 时，若 uploaded_hash 缺失或不同，则视为已修改
-      const modified = !!(versionInfo.contentHash && (!uploadedHash || versionInfo.contentHash !== uploadedHash));
+      const modified = !!card.layout_image_dirty || !!(versionInfo.contentHash && (!uploadedHash || versionInfo.contentHash !== uploadedHash));
 
       cardStatusMap.value.set(card.filename, {
         version: versionInfo.version,
         isGenerating: false,
         generationError: versionInfo.error,
-        previewImage: undefined,
+        previewImage: preview,
         contentHash: versionInfo.contentHash,
         modified,
         cardNumber: versionInfo.cardNumber,
@@ -2551,10 +2509,11 @@ const refreshCardVersions = async () => {
       });
 
       // 收集v2.0的卡牌用于预览生成
-      if (versionInfo.version === '2.0') {
+      if (versionInfo.version === '2.0' && !preview) {
         v2Cards.push(card);
       }
     } catch (error) {
+      if (generation !== previewGeneration) return;
       cardStatusMap.value.set(card.filename, {
         version: '1.0',
         isGenerating: false,
@@ -2569,7 +2528,7 @@ const refreshCardVersions = async () => {
   }
 
   // 为所有v2.0的卡牌启动预览生成
-  if (v2Cards.length > 0) {
+  if (activeTab.value === 'cards' && v2Cards.length > 0) {
     startPreviewGeneration(v2Cards);
   }
 };
@@ -2584,7 +2543,9 @@ const refreshEncounterGroups = async () => {
 
   refreshingEncounters.value = true;
   try {
-    const result = await ContentPackageService.getEncounterGroups(packageData.value.path);
+    const path = packageData.value.path;
+    const result = await ContentPackageService.getEncounterGroups(path);
+    if (path !== packageData.value?.path) return;
 
     // 转换API返回的数据为我们的格式
     const apiEncounters = result.encounter_groups || [];
@@ -2715,33 +2676,6 @@ const handleDragEnd = () => {
   dragOverEncounter.value = null;
 };
 
-// 为当前内容包开始预览生成
-const startPreviewGenerationForCurrentPackage = async () => {
-  try {
-    if (!packageData.value?.cards || packageData.value.cards.length === 0) return;
-
-    const validCards = packageData.value.cards.filter(card => {
-      const status = getCardStatus(card.filename);
-      return status.version === '2.0';
-    });
-
-    if (validCards.length === 0) return;
-
-    // 按 sortedCards 的顺序添加到队列
-    const order = (sortedCards.value || []).map((c: any) => c.filename);
-    const ordered = order.filter((fn: string) => validCards.some(c => c.filename === fn));
-    previewGenerationQueue.value.push(...ordered);
-
-    // 如果当前没有正在生成的，开始生成
-    if (!isGeneratingPreview.value) {
-      processPreviewQueue();
-    }
-  } catch (error) {
-    // 预览生成失败时的错误处理
-  }
-};
-
-// 开始预览图生成队列（兼容旧函数）
 const startPreviewGeneration = async (cards: ContentPackageCard[]) => {
   const validCards = cards.filter(card => {
     const status = getCardStatus(card.filename);
@@ -2763,6 +2697,7 @@ const startPreviewGeneration = async (cards: ContentPackageCard[]) => {
 
 // 处理预览生成队列
 const processPreviewQueue = async () => {
+  const generation = previewGeneration;
   if (previewGenerationQueue.value.length === 0) {
     isGeneratingPreview.value = false;
     return;
@@ -2770,7 +2705,7 @@ const processPreviewQueue = async () => {
 
   isGeneratingPreview.value = true;
 
-  while (previewGenerationQueue.value.length > 0) {
+  while (generation === previewGeneration && previewGenerationQueue.value.length > 0) {
     const filename = previewGenerationQueue.value.shift()!;
 
     try {
@@ -2783,10 +2718,14 @@ const processPreviewQueue = async () => {
 
       // 读取卡牌数据
       const cardData = await WorkspaceService.getFileContent(filename);
+      if (generation !== previewGeneration) return;
       const parsedCard = JSON.parse(cardData);
 
       // 生成预览图
-      const result = await CardService.generateCard(parsedCard);
+      const result = await CardService.generateCard(parsedCard, false, {
+        package_path: props.package.path, card_filename: filename
+      });
+      if (generation !== previewGeneration) return;
 
       // 更新预览图
       cardStatusMap.value.set(filename, {
@@ -2798,6 +2737,7 @@ const processPreviewQueue = async () => {
 
       // 预览图生成成功
     } catch (error) {
+      if (generation !== previewGeneration) return;
       // 预览图生成失败
       cardStatusMap.value.set(filename, {
         ...getCardStatus(filename),
@@ -2810,7 +2750,7 @@ const processPreviewQueue = async () => {
     await new Promise(resolve => setTimeout(resolve, 500));
   }
 
-  isGeneratingPreview.value = false;
+  if (generation === previewGeneration) isGeneratingPreview.value = false;
 };
 
 // TTS导出方法
@@ -2821,100 +2761,34 @@ const exportToTts = async () => {
   }
 
   if (!canExportToTts.value) {
-    message.warning($t('contentPackage.export.tts.needImages'));
+    const files = packageData.value.cards?.filter(c => !hasBothUrls(c)).map(c => c.filename).join(', ');
+    message.warning(files ? t('contentPackage.messages.missingFaces', { files }) : t('contentPackage.export.tts.needImages'));
     return;
   }
 
   exportingToTts.value = true;
   exportLogs.value = [];
 
+  exportResult.value = null;
+  const label = (key: string, params: Record<string, string | number> = {}) =>
+    t('contentPackage.upload.dialog.' + key, params);
   try {
-    // 添加调试信息
-    console.log('TTS导出调试信息:', {
-      packageData: packageData.value,
-      packageDataExists: !!packageData.value,
-      meta: packageData.value?.meta,
-      metaExists: !!packageData.value?.meta,
-      cards: packageData.value?.cards,
-      cardsLength: packageData.value?.cards?.length,
-      canExport: canExportToTts.value,
-      cardsWithAnyUrls: cardsWithAnyUrls.value.length
-    });
-
-    // 添加开始日志
-    exportLogs.value.push('🚀 开始导出到TTS...');
-    exportLogs.value.push(`📦 内容包: ${packageData.value?.meta?.name || '未知内容包'}`);
-    exportLogs.value.push(`📊 总卡牌数: ${packageData.value?.cards?.length || 0} 张`);
-    exportLogs.value.push(`✅ 可导出卡牌: ${cardsWithAnyUrls.value.length} 张`);
-
-    // 统计图片类型
-    const cloudCards = cardsWithCloudUrls.value.length;
-    const localCards = cardsWithAnyUrls.value.length - cloudCards;
-    if (cloudCards > 0) {
-      exportLogs.value.push(`☁️ 云端图片: ${cloudCards} 张`);
-    }
-    if (localCards > 0) {
-      exportLogs.value.push(`💻 本地图片: ${localCards} 张`);
-    }
-
-    exportLogs.value.push('⏳ 正在处理卡牌数据...');
-
     const result = await ContentPackageService.exportToTts(packageData.value.path);
-
-    // 添加成功日志
-    exportLogs.value.push('✅ TTS物品导出成功！');
-
-    // 确保result有logs属性
-    if (result && Array.isArray(result.logs)) {
-      // 过滤掉重复的开始日志，避免重复显示
-      const backendLogs = result.logs.filter(log =>
-        !log.includes('开始导出TTS') &&
-        !log.includes('设置盒子信息') &&
-        !log.includes('找到') &&
-        !log.includes('成功读取卡牌') &&
-        !log.includes('成功处理卡牌')
-      );
-
-      if (backendLogs.length > 0) {
-        exportLogs.value.push(...backendLogs);
-      }
-    } else {
-      exportLogs.value.push('📝 导出完成，但未收到详细处理日志');
-    }
-
-    // 添加文件保存信息
-    if (result.tts_path) {
-      exportLogs.value.push(`📂 TTS文件已保存到: ${result.tts_path}`);
-    }
-    if (result.local_path) {
-      exportLogs.value.push(`💾 本地副本已保存到: ${result.local_path}`);
-    }
-
-    // 添加完成提示
-    exportLogs.value.push('');
-    exportLogs.value.push('🎉 导出完成！您可以在Tabletop Simulator中导入此物品。');
-    exportLogs.value.push('💡 提示：导入后请在TTS中检查卡牌图片是否正常显示。');
-
     exportResult.value = result;
+    exportLogs.value.push(label('summary', {
+      total: packageData.value.cards?.length ?? 0,
+      ready: cardsWithBothUrls.value.length,
+      cloud: cardsWithCloudUrls.value.length
+    }));
+    exportLogs.value.push(t('contentPackage.messages.exportedCopies', { count: result.copies }));
+    if (result.local_path) exportLogs.value.push(label('workspacePath', { path: result.local_path }));
+    exportLogs.value.push(result.tts_path ? label('copiedPath', { path: result.tts_path }) : label('manualCopy'));
     showExportLogsDialog.value = true;
-    message.success(t('contentPackage.export.tts.success.ttsExportSuccess'));
-
+    message.success(t('contentPackage.export.arkhamdb.success.ttsExportSuccess'));
   } catch (error: any) {
-    console.error('导出TTS物品失败:', error);
-
-    // 添加错误信息
-    exportLogs.value.push('❌ 导出失败！');
-
-    if (error.code === 14002) {
-      exportLogs.value.push(`💡 错误原因: ${error.message}`);
-      exportLogs.value.push('💡 建议请检查卡牌是否已生成图片');
-    } else {
-      exportLogs.value.push(`💡 错误原因: ${error.message || '未知错误'}`);
-      exportLogs.value.push('💡 建议请检查网络连接或重试导出');
-    }
-
+    exportLogs.value.push(label('exportFailed'), error.message || label('unknown'));
     showExportLogsDialog.value = true;
-    message.error('TTS物品导出失败，请查看日志了解详情');
+    message.error(label('exportFailed'));
   } finally {
     exportingToTts.value = false;
   }
@@ -2924,15 +2798,13 @@ const exportToTts = async () => {
 const openTtsFileLocation = () => {
   if (exportResult.value?.local_path) {
     // 提取目录路径
-    const dirPath = exportResult.value.local_path.substring(0, exportResult.value.local_path.lastIndexOf('/'));
+    const dirPath = exportResult.value.local_path.replace(/[\\/][^\\/]+$/, '');
     if (dirPath) {
-      WorkspaceService.openDirectory(dirPath).catch(error => {
+      TtsExportService.openDirectory(dirPath).catch(error => {
         console.error('打开目录失败:', error);
-        message.error('无法打开文件夹');
+        message.error(t('contentPackage.export.arkhambuild.openFailed'));
       });
     }
-  } else if (exportResult.value?.tts_path) {
-    message.info('文件已保存到TTS保存目录，请检查Tabletop Simulator的Saved Objects文件夹');
   }
 };
 
@@ -2943,6 +2815,8 @@ const exportToArkhamdb = async () => {
     return;
   }
 
+  exportDialogTitle.value = t('contentPackage.export.arkhamdb.exportLogs');
+  arkhamdbExportResult.value = null;
   exportingToArkhamdb.value = true;
   arkhamdbExportLogs.value = [];
 
@@ -3009,13 +2883,104 @@ const exportToArkhamdb = async () => {
   }
 };
 
+// 导出到 arkham.build 自定义内容 JSON
+const exportToArkhambuild = async () => {
+  if (!packageData.value?.path) {
+    message.error(t('contentPackage.upload.error.packagePathInvalid'));
+    return;
+  }
+
+  exportingToArkhambuild.value = true;
+  exportDialogTitle.value = t('contentPackage.export.arkhambuild.title');
+  arkhamdbExportResult.value = null;
+  arkhamdbExportLogs.value = [];
+  const includeImages = !exportOnlyJson.value;
+  try {
+    const result = await ContentPackageService.exportToArkhambuild(packageData.value.path, undefined, includeImages);
+    const json = result.json_stats;
+    const images = result.image_stats;
+    const summary = [];
+    if (json) {
+      summary.push(t('contentPackage.export.arkhambuild.jsonSummary', { ...json }));
+      if (!json.written) summary.push(t('contentPackage.export.arkhambuild.unchanged'));
+    }
+    if (images) {
+      summary.push(t('contentPackage.export.arkhambuild.imageSummary', { ...images }), images.output_dir);
+    } else if (!includeImages) {
+      summary.push(t('contentPackage.export.arkhambuild.skipImages'));
+    }
+    if (result.output_path) summary.push(result.output_path);
+    const warnings = result.logs.filter(line => /警告|⚠|失败/.test(line));
+    arkhamdbExportLogs.value = summary.length && json ? [...summary, ...warnings] : result.logs;
+    arkhamdbExportResult.value = result;
+    message.success(t('contentPackage.export.arkhambuild.success.arkhambuildExportSuccess'));
+  } catch (error: any) {
+    const reason = error.originalError?.msg || error.message;
+    arkhamdbExportLogs.value = [reason];
+    message.error(reason);
+  } finally {
+    showArkhamdbExportLogsDialog.value = true;
+    exportingToArkhambuild.value = false;
+  }
+};
+
+// 一键导出 ARKPACK1 (.pack) MOD 内容包
+const exportToModPack = async () => {
+  if (!packageData.value?.path) {
+    message.error(t('contentPackage.upload.error.packagePathInvalid'));
+    return;
+  }
+  exportingToModPack.value = true;
+  exportDialogTitle.value = t('contentPackage.export.modPack.title');
+  arkhamdbExportResult.value = null;
+  arkhamdbExportLogs.value = [];
+  try {
+    const result = await ContentPackageService.exportToModPack({
+      package_path: packageData.value.path,
+      kind: modPackKind.value,
+      story_kind: modStoryKind.value,
+      version: modPackVersion.value.trim() || '0.1.0',
+      sync_mod_assets_dir: modPackSyncDir.value.trim() || undefined,
+      mod_group: modPackGroup.value.trim() || '',
+    });
+    const summary = result.packs.map(p =>
+      t('contentPackage.export.modPack.packSummary', {
+        id: p.id,
+        kind: p.kind,
+        files: p.files,
+        size: p.sizeBytes,
+      })
+    );
+    arkhamdbExportLogs.value = [...summary, result.output_dir, ...result.synced_paths, ...result.logs];
+    arkhamdbExportResult.value = { output_path: `${result.output_dir}/index` };
+    message.success(t('contentPackage.export.modPack.success'));
+  } catch (error: any) {
+    const reason = error.originalError?.msg || error.message;
+    arkhamdbExportLogs.value = [reason];
+    message.error(reason);
+  } finally {
+    showArkhamdbExportLogsDialog.value = true;
+    exportingToModPack.value = false;
+  }
+};
+
+const openImageDirectory = async () => {
+  const dir = arkhamdbExportResult.value?.image_stats?.output_dir;
+  if (!dir) return;
+  try {
+    await TtsExportService.openDirectory(dir);
+  } catch {
+    message.error(t('contentPackage.export.arkhambuild.openFailed'));
+  }
+};
+
 // 打开ArkhamDB文件位置
 const openArkhamdbFileLocation = () => {
   if (arkhamdbExportResult.value?.output_path) {
     // 提取目录路径
     const dirPath = arkhamdbExportResult.value.output_path.substring(0, arkhamdbExportResult.value.output_path.lastIndexOf('/'));
     if (dirPath) {
-      WorkspaceService.openDirectory(dirPath).catch(error => {
+      TtsExportService.openDirectory(dirPath).catch(error => {
         console.error('打开目录失败:', error);
         message.error('无法打开文件夹');
       });
@@ -3228,7 +3193,7 @@ const openPnpFileLocation = () => {
     // 提取目录路径
     const dirPath = pnpExportResult.value.output_path.substring(0, pnpExportResult.value.output_path.lastIndexOf('/'));
     if (dirPath) {
-      WorkspaceService.openDirectory(dirPath).catch(error => {
+      TtsExportService.openDirectory(dirPath).catch(error => {
         console.error('打开目录失败:', error);
         message.error('无法打开文件夹');
       });
@@ -3408,191 +3373,32 @@ const startBatchEncounterUpload = async () => {
   }
 };
 
-// ==================== 自动编号相关方法 ====================
+// 导出页只使用包元数据。不要在后台为它读取和渲染整包预览。
+watch(() => packageData.value?.path, () => cardStatusMap.value.clear());
+watch([activeTab, () => packageData.value?.path, () => packageData.value?.cards], ([tab]) => {
+  abortPreviewGeneration();
+  if (tab === 'cards' || tab === 'export-physical') void refreshCardVersions();
 
-/**
- * 加载底标图标列表
- */
-const loadFooterIconOptions = async () => {
-  try {
-    const fileTree = await WorkspaceService.getFileTree();
-
-    // 提取根目录下的PNG图片
-    const rootImages: Array<{ label: string; value: string }> = [];
-
-    if (fileTree.fileTree.children) {
-      for (const child of fileTree.fileTree.children) {
-        // 只查找根目录下的直接子文件，且为PNG图片
-        if (child.type === 'image' && child.path && child.label.toLowerCase().endsWith('.png')) {
-          // 计算相对路径
-          const rootPath = fileTree.fileTree.path.replace(/\\/g, '/');
-          const absolutePath = child.path.replace(/\\/g, '/');
-          let relativePath = '';
-
-          if (absolutePath.startsWith(rootPath)) {
-            relativePath = absolutePath.slice(rootPath.length);
-            relativePath = relativePath.startsWith('/') ? relativePath.slice(1) : relativePath;
-          } else {
-            relativePath = child.path;
-          }
-
-          rootImages.push({
-            label: child.label,
-            value: relativePath
-          });
-        }
-      }
-    }
-
-    // 按名称排序
-    rootImages.sort((a, b) => a.label.localeCompare(b.label));
-    footerIconOptions.value = rootImages;
-  } catch (error) {
-    console.error('加载底标图标列表失败:', error);
-  }
-};
-
-/**
- * 生成卡牌编号方案
- */
-const generateNumberingPlan = async () => {
-  try {
-    generatingPlan.value = true;
-    numberingLogs.value = [];
-
-    const packagePath = props.package.path;
-    if (!packagePath) {
-      message.error(t('contentPackage.numbering.errors.noPackagePath'));
-      return;
-    }
-
-    // 调用API生成编号方案
-    const result = await ContentPackageService.generateCardNumberingPlan(
-      packagePath,
-      numberingNoEncounterPosition.value,
-      numberingStartNumber.value,
-      numberingFooterCopyright.value,
-      numberingFooterIconPath.value
-    );
-
-    numberingPlan.value = result.numbering_plan || [];
-    numberingLogs.value = result.logs || [];
-
-    if (numberingPlan.value.length > 0) {
-      message.success(t('contentPackage.numbering.messages.planGenerateSuccess', {
-        count: numberingPlan.value.length
-      }));
-    } else {
-      message.warning(t('contentPackage.numbering.messages.noPlanGenerated'));
-    }
-  } catch (error: any) {
-    console.error('生成编号方案失败:', error);
-    message.error(t('contentPackage.numbering.errors.generatePlanFailed', {
-      message: error.message || '未知错误'
-    }));
-  } finally {
-    generatingPlan.value = false;
-  }
-};
-
-/**
- * 应用卡牌编号方案
- */
-const applyNumberingPlan = async () => {
-  try {
-    applyingPlan.value = true;
-
-    const packagePath = props.package.path;
-    if (!packagePath) {
-      message.error(t('contentPackage.numbering.errors.noPackagePath'));
-      return;
-    }
-
-    if (numberingPlan.value.length === 0) {
-      message.error(t('contentPackage.numbering.errors.noPlanToApply'));
-      return;
-    }
-
-    // 调用API应用编号方案
-    const result = await ContentPackageService.applyCardNumbering(
-      packagePath,
-      numberingPlan.value
-    );
-
-    // 追加日志
-    numberingLogs.value = [
-      ...numberingLogs.value,
-      ...(result.logs || [])
-    ];
-
-    if (result.updated_count > 0) {
-      message.success(t('contentPackage.numbering.messages.planApplySuccess', {
-        count: result.updated_count
-      }));
-
-      // 清除编号方案
-      clearNumberingPlan();
-
-      // 触发保存到文件
-      emit('save');
-    } else {
-      message.warning(t('contentPackage.numbering.messages.noCardsUpdated'));
-    }
-  } catch (error: any) {
-    console.error('应用编号方案失败:', error);
-    message.error(t('contentPackage.numbering.errors.applyPlanFailed', {
-      message: error.message || '未知错误'
-    }));
-  } finally {
-    applyingPlan.value = false;
-  }
-};
-
-/**
- * 清除编号方案
- */
-const clearNumberingPlan = () => {
-  numberingPlan.value = [];
-};
-
-// 监听内容包变化,自动刷新版本信息
-watch(() => packageData.value, async (newPackage, oldPackage) => {
-  if (newPackage && (!oldPackage ||
-    newPackage.path !== oldPackage.path ||
-    JSON.stringify(newPackage?.cards) !== JSON.stringify(oldPackage?.cards) ||
-    JSON.stringify(newPackage?.encounter_sets) !== JSON.stringify(oldPackage?.encounter_sets))) {
-    // 中止正在进行的预览生成队列
-    abortPreviewGeneration();
-
-    // 等待一小段时间确保DOM更新完成
-    await nextTick();
-
-    // 刷新版本信息
-    await refreshCardVersions();
-
-    // 加载底标图标选项
-    await loadFooterIconOptions();
-
-    // 刷新遭遇组信息
-    if (newPackage.encounter_sets && newPackage.encounter_sets.length > 0) {
-      // 按 order 排序后更新
-      const sortedEncounters = [...newPackage.encounter_sets].sort((a, b) => (a.order || 0) - (b.order || 0));
-      encounters.value = sortedEncounters;
-    } else {
-      // 如果没有遭遇组数据，尝试从API获取
-      await refreshEncounterGroups();
-    }
-  }
 }, { immediate: true, deep: true });
+
+watch([activeTab, () => packageData.value?.path], ([tab]) => {
+  if (tab !== 'encounters') return;
+  const saved = packageData.value?.encounter_sets || [];
+  encounters.value = [...saved].sort((a, b) => (a.order || 0) - (b.order || 0));
+  if (!saved.length) void refreshEncounterGroups();
+}, { immediate: true });
+
+onUnmounted(abortPreviewGeneration);
 
 </script>
 
 <style scoped>
 .package-editor-container {
+  min-width: 0;
   flex: 1;
   display: flex;
   flex-direction: column;
-  background: white;
+  background: var(--bg-2);
   min-height: 0;
   position: relative;
 }
@@ -3604,7 +3410,7 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
   left: 0;
   right: 0;
   bottom: 0;
-  background: white;
+  background: var(--bg-2);
   z-index: 100;
   display: flex;
   flex-direction: column;
@@ -3616,13 +3422,13 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
   align-items: center;
   gap: 1rem;
   padding: 1rem 1.5rem;
-  border-bottom: 1px solid #e9ecef;
-  background: #f8f9fa;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-3);
 }
 
 .upload-page-header h3 {
   margin: 0;
-  color: #2c3e50;
+  color: var(--fg);
   font-size: 1.25rem;
   font-weight: 600;
 }
@@ -3637,8 +3443,8 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
 .upload-page-footer {
   flex-shrink: 0;
   padding: 1rem 1.5rem;
-  border-top: 1px solid #e9ecef;
-  background: #f8f9fa;
+  border-top: 1px solid var(--line);
+  background: var(--bg-3);
   display: flex;
   justify-content: flex-end;
 }
@@ -3656,14 +3462,16 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
   padding: 1rem 1.5rem;
-  border-bottom: 1px solid #e9ecef;
-  background: #f8f9fa;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-3);
 }
 
 .package-info h3 {
   margin: 0 0 0.5rem 0;
-  color: #2c3e50;
+  color: var(--fg);
   font-size: 1.25rem;
 }
 
@@ -3682,21 +3490,19 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
 
 .editor-content {
   flex: 1;
-  padding: 2rem 3rem 2rem 2.5rem;
+  padding: clamp(12px, 1.6vw, 24px);
   min-height: 0;
   overflow-y: auto;
 }
 
 .editor-content :deep(.n-tabs-nav) {
-  padding-bottom: 1rem;
-  margin-bottom: 1.5rem;
-  border-bottom: 2px solid #e9ecef;
+  margin-bottom: 12px;
 }
 
 .editor-content :deep(.n-tabs-tab) {
-  padding: 0.75rem 1.5rem;
+  padding: 9px 14px;
   font-weight: 500;
-  font-size: 1rem;
+  font-size: var(--fs-md);
 }
 
 .info-panel {
@@ -3713,7 +3519,7 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
 
 .banner-section h4 {
   margin: 0 0 1rem 0;
-  color: #2c3e50;
+  color: var(--fg);
   font-size: 1.1rem;
   font-weight: 600;
 }
@@ -3722,13 +3528,13 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
   width: 100%;
   max-width: 400px;
   height: 200px;
-  border: 2px dashed #e9ecef;
+  border: 2px dashed var(--line);
   border-radius: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  background: #f8f9fa;
+  background: var(--bg-3);
 }
 
 .banner-preview img {
@@ -3742,25 +3548,25 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
   flex-direction: column;
   align-items: center;
   gap: 0.5rem;
-  color: #6c757d;
+  color: var(--fg-2);
 }
 
 .info-section h4 {
   margin: 0 0 1rem 0;
-  color: #2c3e50;
+  color: var(--fg);
   font-size: 1.1rem;
 }
 
 /* 表格标签样式加粗 */
 .info-section :deep(.n-descriptions-table .n-descriptions-table-label) {
   font-weight: 600;
-  color: #2c3e50;
+  color: var(--fg);
   font-size: 0.9rem;
 }
 
 /* 表格值颜色调整，降低对比度 */
 .info-section :deep(.n-descriptions-table .n-descriptions-table-content) {
-  color: #5a6c7d;
+  color: var(--fg-2);
   font-size: 0.9rem;
 }
 
@@ -3797,7 +3603,7 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
 
 .cards-header h4 {
   margin: 0;
-  color: #2c3e50;
+  color: var(--fg);
   font-size: 1.1rem;
 }
 
@@ -3814,6 +3620,26 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
   min-height: 300px;
 }
 
+.cards-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 0 1rem 0.5rem;
+}
+
+.card-item.is-multi-selected {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 1px var(--blue);
+}
+
+.card-select-checkbox {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 4;
+}
+
 .cards-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
@@ -3825,8 +3651,8 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
 
 .card-item {
   position: relative;
-  background: white;
-  border: 2px solid #e9ecef;
+  background: var(--bg-2);
+  border: 2px solid var(--line);
   border-radius: 8px;
   padding: 1rem;
   transition: all 0.2s ease;
@@ -3846,7 +3672,7 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
   align-items: center;
   justify-content: center;
   z-index: 10;
-  background: rgba(255, 255, 255, 0.95);
+  background: var(--bg-2);
   border-radius: 6px;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
   backdrop-filter: blur(4px);
@@ -3854,12 +3680,12 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
 }
 
 .cloud-status-icon {
-  color: #10b981;
+  color: var(--green);
   filter: drop-shadow(0 1px 2px rgba(16, 185, 129, 0.3));
 }
 
 .local-status-icon {
-  color: #3b82f6;
+  color: var(--blue);
   filter: drop-shadow(0 1px 2px rgba(59, 130, 246, 0.3));
 }
 
@@ -3869,28 +3695,28 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
 }
 
 .cloud-status-icon:hover {
-  color: #059669;
+  color: var(--green);
   filter: drop-shadow(0 2px 4px rgba(16, 185, 129, 0.4));
 }
 
 .local-status-icon:hover {
-  color: #2563eb;
+  color: var(--blue);
   filter: drop-shadow(0 2px 4px rgba(59, 130, 246, 0.4));
 }
 
 .card-item:hover {
-  border-color: #667eea;
+  border-color: var(--blue);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
   transform: translateY(-2px);
 }
 
 .card-item.unsupported {
-  border-color: #f56565;
-  background: #fff5f5;
+  border-color: var(--red);
+  background: var(--red-bg);
 }
 
 .card-item.unsupported:hover {
-  border-color: #e53e3e;
+  border-color: var(--red);
 }
 
 .card-preview {
@@ -3898,12 +3724,12 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
   height: 140px;
   border-radius: 6px;
   overflow: hidden;
-  background: #f8f9fa;
+  background: var(--bg-3);
   display: flex;
   align-items: center;
   justify-content: center;
   margin-bottom: 0.75rem;
-  border: 1px solid #e9ecef;
+  border: 1px solid var(--line);
 }
 
 .preview-loading {
@@ -3919,7 +3745,7 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
   align-items: center;
   justify-content: center;
   height: 100%;
-  color: #e53e3e;
+  color: var(--red);
   gap: 0.5rem;
 }
 
@@ -3944,7 +3770,7 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
   align-items: center;
   justify-content: center;
   height: 100%;
-  color: #6c757d;
+  color: var(--fg-2);
 }
 
 .card-info {
@@ -3955,7 +3781,7 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
 
 .card-name {
   font-weight: 500;
-  color: #2c3e50;
+  color: var(--fg);
   font-size: 0.9rem;
   margin-bottom: 0.25rem;
   word-break: break-word;
@@ -4016,28 +3842,69 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
 
 /* 为编辑按钮添加轻微的hover效果 */
 .card-bottom-actions .n-button--info-type:hover {
-  background-color: #3090ff;
-  border-color: #3090ff;
+  background-color: var(--blue);
+  border-color: var(--blue);
 }
 
 .export-panel {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 400px;
+  container-type: inline-size;
+  color: var(--fg);
 }
-
-.export-panel h4 {
-  margin: 0 0 1.5rem 0;
-  color: #2c3e50;
-  font-size: 1.1rem;
-}
-
-.export-content {
-  flex: 1;
+.export-heading {
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+  color: var(--fg-3);
+  font-size: var(--fs-sm);
+}
+.export-heading h4 { margin: 0; color: var(--fg); font-size: var(--fs-read); }
+.export-content {
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+}
+.export-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(145px, 22%) 186px;
+  align-items: start;
+  gap: 20px;
+  padding: 22px;
+}
+.export-row + .export-row { border-top: 1px solid var(--line); }
+.format-info, .export-state { overflow-wrap: anywhere; }
+.format-info h5 { margin: 0; font-weight: 600; font-size: var(--fs-lg); }
+.format-info p, .export-state span {
+  margin: 5px 0 0;
+  font-size: var(--fs-sm);
+  line-height: 1.65;
+  color: var(--fg-3);
+}
+.format-info details, .format-info :deep(.n-checkbox) { margin-top: 10px; font-size: var(--fs-sm); }
+.format-info summary { width: fit-content; cursor: pointer; color: var(--blue); }
+.format-info summary:hover { text-decoration: underline; }
+.export-state { display: grid; align-content: start; font-size: var(--fs-md); }
+.export-state strong { color: var(--green); font-weight: 550; }
+.export-state.missing strong { color: var(--amber); }
+.export-row > .n-button { width: 100%; margin-top: 2px; }
+.tts-cards-list { max-height: 216px; overflow: auto; margin-top: 10px; }
+.tts-card-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding: 8px;
+  gap: 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-3);
+}
+@container (max-width: 670px) {
+  .export-row { grid-template-columns: minmax(0, 1fr) 186px; gap: 14px; padding: 16px; }
+  .format-info { grid-column: 1 / -1; }
+}
+@container (max-width: 420px) {
+  .export-row { grid-template-columns: minmax(0, 1fr); padding: 14px; }
+  .export-state { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+  .export-state span { margin: 0; }
 }
 
 /* 封面上传容器 */
@@ -4066,8 +3933,8 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
   /* 16:9 比例 */
   border-radius: 8px;
   overflow: hidden;
-  border: 2px solid #e9ecef;
-  background: #f8f9fa;
+  border: 2px solid var(--line);
+  background: var(--bg-3);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -4077,7 +3944,7 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
 }
 
 .banner-preview:hover {
-  border-color: #667eea;
+  border-color: var(--blue);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
 }
 
@@ -4126,14 +3993,14 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
 
 .batch-upload-info h5 {
   margin: 0 0 0.5rem 0;
-  color: #2c3e50;
+  color: var(--fg);
   font-size: 1rem;
   font-weight: 600;
 }
 
 .batch-upload-cards h5 {
   margin: 0 0 1rem 0;
-  color: #2c3e50;
+  color: var(--fg);
   font-size: 1rem;
   font-weight: 600;
 }
@@ -4149,9 +4016,9 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
   align-items: center;
   gap: 1rem;
   padding: 0.75rem;
-  background: #f8f9fa;
+  background: var(--bg-3);
   border-radius: 6px;
-  border: 1px solid #e9ecef;
+  border: 1px solid var(--line);
 }
 
 .batch-card-info {
@@ -4166,19 +4033,19 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
   height: 84px;
   border-radius: 4px;
   overflow: hidden;
-  border: 1px solid #dee2e6;
+  border: 1px solid var(--line);
 }
 
 .batch-card-preview img {
   width: 100%;
   height: 100%;
   object-fit: contain;
-  background: white;
+  background: var(--bg-2);
 }
 
 .batch-upload-progress h5 {
   margin: 0 0 0.75rem 0;
-  color: #2c3e50;
+  color: var(--fg);
   font-size: 1rem;
   font-weight: 600;
 }
@@ -4202,46 +4069,6 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
   gap: 1rem;
 }
 
-.arkhamdb-description h5 {
-  margin: 0 0 0.75rem 0;
-  color: #2c3e50;
-  font-size: 1rem;
-  font-weight: 600;
-}
-
-.tts-cards-status {
-  margin-top: 1rem;
-}
-
-.tts-cards-status h5 {
-  margin: 0 0 0.75rem 0;
-  color: #2c3e50;
-  font-size: 1rem;
-  font-weight: 600;
-}
-
-.tts-cards-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.tts-card-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.5rem 0.75rem;
-  background: #f8f9fa;
-  border-radius: 4px;
-  border: 1px solid #e9ecef;
-}
-
-.tts-card-info {
-  display: flex;
-  align-items: center;
-  font-size: 0.9rem;
-}
-
 .export-logs-content {
   min-height: 300px;
 }
@@ -4251,82 +4078,82 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
   flex-direction: column;
   gap: 0.5rem;
   padding: 1rem;
-  background: #f8f9fa;
+  background: var(--bg-3);
   border-radius: 8px;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   font-size: 0.9rem;
   line-height: 1.6;
-  border: 1px solid #e9ecef;
+  border: 1px solid var(--line);
 }
 
 .log-item {
   padding: 0.4rem 0.6rem;
   word-break: break-word;
   border-radius: 4px;
-  background: white;
+  background: var(--bg-2);
   border-left: 3px solid transparent;
   transition: all 0.2s ease;
 }
 
 .log-item:hover {
-  background: #f0f8ff;
-  border-left-color: #667eea;
+  background: var(--blue-bg);
+  border-left-color: var(--blue);
 }
 
 /* 特定类型日志的样式 */
 .log-item.log-start {
-  border-left-color: #667eea;
+  border-left-color: var(--blue);
   font-weight: 600;
-  background: #f0f4ff;
+  background: var(--blue-bg);
 }
 
 .log-item.log-package,
 .log-item.log-stats {
-  border-left-color: #28a745;
-  background: #f8fff9;
+  border-left-color: var(--green);
+  background: var(--green-bg);
 }
 
 .log-item.log-cloud {
-  border-left-color: #17a2b8;
-  background: #f0fbfc;
+  border-left-color: var(--blue);
+  background: var(--bg-3);
 }
 
 .log-item.log-local {
-  border-left-color: #6f42c1;
-  background: #f8f7ff;
+  border-left-color: var(--blue);
+  background: var(--bg-3);
 }
 
 .log-item.log-processing {
-  border-left-color: #ffc107;
-  background: #fffbf0;
+  border-left-color: var(--amber);
+  background: var(--amber-bg);
 }
 
 .log-item.log-success {
-  border-left-color: #28a745;
-  background: #f8fff9;
+  border-left-color: var(--green);
+  background: var(--green-bg);
 }
 
 .log-item.log-complete {
-  border-left-color: #007bff;
-  background: #e7f3ff;
+  border-left-color: var(--blue);
+  background: var(--blue-bg);
   font-weight: 600;
 }
 
 .log-item.log-file,
 .log-item.log-save {
-  border-left-color: #fd7e14;
-  background: #fff8f0;
+  border-left-color: var(--amber);
+  background: var(--amber-bg);
 }
 
 .log-item.log-error {
-  border-left-color: #dc3545;
-  background: #fff5f5;
+  border-left-color: var(--red);
+  background: var(--red-bg);
   font-weight: 500;
 }
 
 .log-item.log-tip {
-  border-left-color: #6c757d;
-  background: #f8f9fa;
+  border-left-color: var(--fg-2);
+  background: var(--bg-3);
   font-style: italic;
 }
 
@@ -4351,14 +4178,14 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
   border: none;
   padding: 0;
   text-align: center;
-  color: #adb5bd;
+  color: var(--fg-3);
   font-weight: 300;
 }
 
 /* 加载中样式 */
 .log-item.log-loading {
-  border-left-color: #667eea;
-  background: #f0f4ff;
+  border-left-color: var(--blue);
+  background: var(--blue-bg);
   display: flex;
   align-items: center;
   animation: pulse 2s ease-in-out infinite;
@@ -4390,7 +4217,7 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
 
 .physical-export-panel h4 {
   margin-bottom: 1.5rem;
-  color: #333;
+  color: var(--fg);
   font-size: 1.5rem;
   font-weight: 600;
 }
@@ -4444,21 +4271,21 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
 
 .tags-info h5 {
   margin: 0 0 0.5rem 0;
-  color: #2c3e50;
+  color: var(--fg);
   font-size: 1rem;
   font-weight: 600;
 }
 
 .current-tags-preview {
   padding: 1rem;
-  background: #f8f9fa;
+  background: var(--bg-3);
   border-radius: 8px;
-  border: 1px solid #e9ecef;
+  border: 1px solid var(--line);
 }
 
 .current-tags-preview h5 {
   margin: 0 0 0.75rem 0;
-  color: #2c3e50;
+  color: var(--fg);
   font-size: 0.95rem;
   font-weight: 600;
 }
@@ -4501,7 +4328,7 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
 
 .encounters-header h4 {
   margin: 0;
-  color: #2c3e50;
+  color: var(--fg);
   font-size: 1.1rem;
 }
 
@@ -4529,8 +4356,8 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
 
 .encounter-item {
   position: relative;
-  background: white;
-  border: 2px solid #e9ecef;
+  background: var(--bg-2);
+  border: 2px solid var(--line);
   border-radius: 8px;
   padding: 1rem;
   transition: all 0.2s ease;
@@ -4547,7 +4374,7 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
 }
 
 .encounter-item:hover {
-  border-color: #667eea;
+  border-color: var(--blue);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
   transform: translateY(-2px);
 }
@@ -4557,12 +4384,12 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
   opacity: 0.5;
   cursor: grabbing;
   transform: scale(0.95);
-  border-color: #667eea;
+  border-color: var(--blue);
 }
 
 .encounter-item.drag-over {
-  border-color: #48bb78;
-  background: #f0fff4;
+  border-color: var(--green);
+  background: var(--green-bg);
   box-shadow: 0 0 0 2px rgba(72, 187, 120, 0.3);
 }
 
@@ -4576,11 +4403,11 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #9ca3af;
+  color: var(--fg-3);
   cursor: grab;
   opacity: 0;
   transition: all 0.2s ease;
-  background: rgba(255, 255, 255, 0.9);
+  background: var(--bg-2);
   border-radius: 4px;
   z-index: 5;
 }
@@ -4590,8 +4417,8 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
 }
 
 .drag-handle:hover {
-  color: #667eea;
-  background: rgba(102, 126, 234, 0.1);
+  color: var(--blue);
+  background: var(--blue-bg);
 }
 
 .drag-handle:active {
@@ -4603,11 +4430,11 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
   height: 80px;
   border-radius: 8px;
   overflow: hidden;
-  background: #f8f9fa;
+  background: var(--bg-3);
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid #e9ecef;
+  border: 1px solid var(--line);
 }
 
 .icon-preview {
@@ -4626,7 +4453,7 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
   align-items: center;
   justify-content: center;
   height: 100%;
-  color: #6c757d;
+  color: var(--fg-2);
 }
 
 .encounter-info {
@@ -4637,7 +4464,7 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
 
 .encounter-name {
   font-weight: 500;
-  color: #2c3e50;
+  color: var(--fg);
   font-size: 0.9rem;
   margin-bottom: 0.25rem;
   word-break: break-word;
@@ -4645,7 +4472,7 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
 }
 
 .encounter-code {
-  color: #6c757d;
+  color: var(--fg-2);
   font-size: 0.75rem;
 }
 
@@ -4663,24 +4490,16 @@ watch(() => packageData.value, async (newPackage, oldPackage) => {
 
 /* 响应式设计 */
 @media (max-width: 768px) {
-  .editor-header {
-    flex-direction: column;
-    gap: 1rem;
-    align-items: stretch;
-  }
-
-  .package-meta {
-    justify-content: center;
-  }
-
-  .editor-actions {
-    justify-content: center;
-  }
+  .editor-header { padding: 10px 16px; gap: 8px; }
+  .package-info h3 { font-size: var(--fs-read); }
+  .package-meta { gap: 4px; }
+  .editor-actions { margin-left: auto; }
 
   .editor-content {
-    padding: 1rem;
+    padding: 12px;
   }
 
+  .editor-content :deep(.n-tabs-tab) { padding: 8px 10px; }
   .banner-preview {
     max-width: 100%;
     height: 150px;
