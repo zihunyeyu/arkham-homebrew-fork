@@ -287,6 +287,9 @@ const isDoubleSided = computed(() => {
 
 type Side = Props['currentSide'];
 const sides: Side[] = ['front', 'back'];
+// 排版微调开关需在 paired computed 之前声明，避免双面卡已加载后关闭再重开预览时触发 TDZ ReferenceError
+const layoutEditMode = ref(false);
+const singleFocusInEdit = ref(true);
 const paired = computed(() => props.rows && props.canFlip && isDoubleSided.value && !(layoutEditMode.value && singleFocusInEdit.value));
 const visibleSides = computed(() => paired.value ? sides : [currentDisplaySide.value]);
 const layoutLabel = computed(() => t(props.rows ? 'workspaceMain.imagePreview.split' : 'workspaceMain.imagePreview.stack'));
@@ -491,8 +494,6 @@ const resetImageView = () => {
 };
 
 // 排版微调状态
-const layoutEditMode = ref(false);
-const singleFocusInEdit = ref(true);
 const spacePressed = ref(false);
 const selectedIndices = ref<number[]>([]);
 const selectionLabel = ref('');

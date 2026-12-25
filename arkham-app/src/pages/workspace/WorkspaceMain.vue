@@ -253,6 +253,10 @@ const handleLayoutModeChange = (active: boolean) => {
   if (active) formCollapsedInLayout.value = true;
 };
 
+watch(previewVisible, (visible) => {
+  if (!visible) layoutEditActive.value = false;
+});
+
 // 图片预览加载状态
 const imagePreviewLoading = ref(false);
 const imagePreviewRef = ref();
