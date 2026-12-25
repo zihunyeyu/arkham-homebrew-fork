@@ -22,8 +22,31 @@ DEFAULT = {'provider': 'off', 'baseUrl': '', 'model': '', 'instructions': ''}
 LANGS = {'zh':'简体中文', 'zh-CHT':'繁體中文', 'en':'English', 'fr':'Français',
          'de':'Deutsch', 'es':'Español', 'it':'Italiano', 'pl':'Polski', 'ru':'Русский', 'ja':'日本語'}
 LOCK = RLock()
-# Protect inline symbols, tags and numerical rules even on a small local model.
-TOKEN = re.compile(r'<[^<>\n]+>|\[(?:elder_sign|elder_thing|action|reaction|free|willpower|intellect|combat|agility|wild|auto_fail|skull|tablet|cultist|per_investigator|bless|curse|guardian|seeker|rogue|mystic|survivor)\]|~\d+~|[+−-]?\d+(?:\.\d+)?%?|\[\[|\]\]|[【】\[\]]')
+ICON_PAT = r'<[^<>\n]+>|\[(?:elder_sign|elder_thing|action|reaction|free|fast|willpower|intellect|combat|agility|wild|auto_fail|skull|tablet|cultist|per_investigator|bless|curse|guardian|seeker|rogue|mystic|survivor)\]'
+ICON_CHAIN_PAT = rf'(?:{ICON_PAT})(?:\s*/\s*(?:{ICON_PAT}))*'
+BOLD_KW_PAIRS = (
+    ('强制', 'Forced'), ('显现', 'Revelation'), ('目标', 'Objective'),
+    ('生成', 'Spawn'), ('猎物', 'Prey'), ('谈判', 'Parley'),
+    ('调查', 'Investigate'), ('撤退', 'Resign'), ('攻击', 'Fight'),
+    ('躲避', 'Evade'), ('移动', 'Move'), ('快速', 'Fast'),
+    ('反应', 'Reaction'), ('自由', 'Free'), ('胜利', 'Victory'),
+    ('恒久', 'Permanent'), ('险境', 'Peril'), ('涌动', 'Surge'),
+    ('猎手', 'Hunter'), ('反击', 'Retaliate'), ('冷酷', 'Aloof'),
+    ('庞大', 'Massive'), ('警戒', 'Alert'), ('放逐', 'Exile'),
+    ('非凡', 'Exceptional'), ('隐藏', 'Hidden'), ('封印', 'Seal'),
+    ('使用', 'Uses'), ('祝福', 'Bless'), ('诅咒', 'Curse'),
+)
+BOLD_KW_ZH_TO_EN = {zh: en for zh, en in BOLD_KW_PAIRS}
+BOLD_KW_EN_TO_ZH = {en.lower(): zh for zh, en in BOLD_KW_PAIRS}
+KNOWN_BOLD_PAT = r'【(?:' + '|'.join(re.escape(k) for pair in BOLD_KW_PAIRS for k in pair) + r')】'
+LEADING_PREFIX_RE = re.compile(
+    rf'^(?:(?P<icon>{ICON_CHAIN_PAT})(?P<isep>[ \t]*)|(?P<kw>{KNOWN_BOLD_PAT})(?P<ksep>[ \t]*(?:[-–—:：][ \t]*)?))',
+    re.I,
+)
+# Protect inline icon chains, known bold keywords, tags and numerical rules even on a small local model.
+TOKEN = re.compile(rf'{ICON_CHAIN_PAT}|{KNOWN_BOLD_PAT}|~\d+~|[+−-]?\d+(?:\.\d+)?%?|\[\[|\]\]|[【】\[\]]', re.I)
+# Original numbers are already locked via ~n~ placeholders; allow natural word-to-digit translations (e.g. "once"/"一次" -> "1").
+EXTRA_TOKEN = re.compile(rf'{ICON_PAT}|~\d+~|\[\[|\]\]|[【】\[\]]', re.I)
 # Bound automatic retries so a misbehaving service cannot generate unbounded cost.
 MAX_CALLS = 8
 UNMATCHED = '模型没有返回等长的 JSON 译文数组。'
@@ -47,7 +70,103 @@ def digest(value):
 def string(value, limit):
     if not isinstance(value, str) or len(value) > limit or '\x00' in value:
         raise ValueError('内容格式或长度不符合要求')
-    return value.strip()
+    return value.replace('\r\n', '\n').replace('\r', '\n').strip()
+
+
+VENDOR_RULES = (
+    ('api.openai.com', 'OpenAI'),
+    ('deepseek.com', 'DeepSeek'),
+    ('generativelanguage.googleapis.com', 'Google Gemini'),
+    ('api.anthropic.com', 'Anthropic'),
+    ('openrouter.ai', 'OpenRouter'),
+    ('siliconflow.cn', '硅基流动 (SiliconFlow)'),
+    ('siliconflow.com', '硅基流动 (SiliconFlow)'),
+    ('dashscope.aliyuncs.com', '通义千问 (DashScope)'),
+    ('volces.com', '火山引擎 (豆包)'),
+    ('moonshot.cn', 'Moonshot (Kimi)'),
+    ('moonshot.ai', 'Moonshot (Kimi)'),
+    ('bigmodel.cn', '智谱 AI (GLM)'),
+    ('minimax.chat', 'MiniMax'),
+    ('minimaxi.com', 'MiniMax'),
+    ('api.x.ai', 'xAI (Grok)'),
+    ('api.groq.com', 'Groq'),
+    ('api.together.xyz', 'Together AI'),
+    ('api.mistral.ai', 'Mistral AI'),
+    ('openai.azure.com', 'Azure OpenAI'),
+)
+
+NON_CHAT_HINTS = ('embedding', 'embed', 'whisper', 'tts', 'dall-e', 'moderation', 'rerank', 'omni-moderation', 'transcribe', 'audio', 'image', 'flux', 'sdxl', 'bge-', 'text-moderation')
+PREFERRED_MODEL_HINTS = ('deepseek-chat', 'gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1', 'gemini-2.5-flash', 'gemini-2.0-flash', 'claude-3-5-sonnet', 'qwen', 'llama', 'mistral', 'chat')
+
+
+def _is_local_host(hostname):
+    return hostname in ('localhost', '127.0.0.1', '::1')
+
+
+def identify_vendor(base_url):
+    u = urlsplit(base_url)
+    host = (u.hostname or '').lower()
+    if _is_local_host(host):
+        if u.port == 11434:
+            return 'local', 'Ollama'
+        if u.port == 1234:
+            return 'local', 'LM Studio'
+        return 'local', '本地 OpenAI 兼容服务'
+    for suffix, name in VENDOR_RULES:
+        if host == suffix or host.endswith('.' + suffix):
+            return 'cloud', name
+    return 'cloud', f'OpenAI 兼容服务 ({host})'
+
+
+def normalize_detect_urls(raw_url):
+    raw = string(raw_url, 400).rstrip('/')
+    if not raw:
+        raise ValueError('请先填写 API 地址')
+    if '://' not in raw:
+        probe_host = raw.split('/')[0].split(':')[0].lower()
+        scheme = 'http://' if _is_local_host(probe_host) else 'https://'
+        raw = scheme + raw
+    raw = re.sub(r'/(?:chat/completions|models)$', '', raw, flags=re.I).rstrip('/')
+    u = urlsplit(raw)
+    provider, vendor = identify_vendor(raw)
+    base = endpoint(raw, provider)
+    candidates = []
+    if not u.path or u.path == '/':
+        candidates.append(base + '/v1')
+        candidates.append(base)
+    else:
+        candidates.append(base)
+    return provider, vendor, candidates
+
+
+def extract_model_ids(payload):
+    if not isinstance(payload, dict):
+        return []
+    raw_list = payload.get('data') if isinstance(payload.get('data'), list) else payload.get('models')
+    if not isinstance(raw_list, list):
+        return []
+    seen = set()
+    ids = []
+    for item in raw_list:
+        mid = item.get('id') or item.get('name') if isinstance(item, dict) else (item if isinstance(item, str) else None)
+        if isinstance(mid, str):
+            mid = mid.strip()
+            if mid and mid not in seen and not any(ord(c) < 32 for c in mid):
+                seen.add(mid)
+                ids.append(mid)
+    return ids
+
+
+def pick_recommended_model(model_ids, current=''):
+    if current and current in model_ids:
+        return current
+    chat_models = [m for m in model_ids if not any(h in m.lower() for h in NON_CHAT_HINTS)]
+    pool = chat_models or model_ids
+    for hint in PREFERRED_MODEL_HINTS:
+        for m in pool:
+            if hint in m.lower():
+                return m
+    return pool[0] if pool else ''
 
 
 def endpoint(url, provider):
@@ -69,25 +188,96 @@ def endpoint(url, provider):
     return url
 
 
-def mask(text):
+def _translate_bold_keyword(token, src, dst):
+    if not (token.startswith('【') and token.endswith('】')):
+        return token
+    inner = token[1:-1]
+    if dst == 'en' and inner in BOLD_KW_ZH_TO_EN:
+        return f'【{BOLD_KW_ZH_TO_EN[inner]}】'
+    if dst in ('zh', 'zh-CHT') and inner.lower() in BOLD_KW_EN_TO_ZH:
+        return f'【{BOLD_KW_EN_TO_ZH[inner.lower()]}】'
+    return token
+
+
+def _detach_prefix(text, src, dst):
+    """Strip leading icon chains and known bold keywords so the model only translates natural prose."""
+    detached = []
+    rest = text
+    while rest:
+        m = LEADING_PREFIX_RE.match(rest)
+        if not m:
+            break
+        if m.group('icon'):
+            icon_part = m.group('icon')
+            sep = m.group('isep') or ''
+            # Keep a single space after leading icon when translating into space-delimited target languages.
+            if not sep and dst not in ('zh', 'zh-CHT', 'ja') and icon_part not in ('<独特>', '<unique>'):
+                next_rest = rest[m.end():]
+                if next_rest and not next_rest[0].isspace() and next_rest[0] not in (':', '：', ',', '，', '.', '。'):
+                    sep = ' '
+            detached.append(icon_part + sep)
+        else:
+            kw_part = _translate_bold_keyword(m.group('kw'), src, dst)
+            sep = m.group('ksep') or ''
+            detached.append(kw_part + sep)
+        rest = rest[m.end():]
+    return ''.join(detached), rest
+
+
+def mask(text, src=None, dst=None):
     tokens = []
     def repl(m):
-        tokens.append(m[0])
+        raw = m[0]
+        tokens.append(_translate_bold_keyword(raw, src, dst) if raw.startswith('【') else raw)
         return f'~{len(tokens)-1}~'
     return TOKEN.sub(repl, text), tokens
 
 
 def restore(text, tokens, original):
+    original = original.replace('\r\n', '\n').replace('\r', '\n')
     text = string(text, max(256, len(original)*5))
+    text = re.sub(r'~\s*(\d+)\s*~', r'~\1~', text)
+    if '\n' not in original.strip() and '\n' in text:
+        text = re.sub(r'[ \t]*\n+[ \t]*', ' ', text).strip()
     parts = re.findall(r'~(\d+)~', text)
-    if (not text or parts != [str(i) for i in range(len(tokens))]
+    expected = [str(i) for i in range(len(tokens))]
+    if (not text or sorted(parts) != sorted(expected)
             or text.count('\n') != original.strip().count('\n')
-            or TOKEN.search(re.sub(r'~\d+~', '', text))):
+            or EXTRA_TOKEN.search(re.sub(r'~\d+~', '', text))):
         raise FormatError('译文的图标、数值、标签或换行发生变化，未写入。请分段翻译或换用其他模型。')
     return re.sub(r'~(\d+)~', lambda m:tokens[int(m[1])], text)
 
 
-def call(settings, body=None):
+def _error_detail(response):
+    try:
+        chunk = next(response.iter_content(8192), b'')
+        text = chunk.decode('utf-8', errors='replace').strip()
+    except Exception:
+        return ''
+    if not text:
+        return ''
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        parsed = None
+    if isinstance(parsed, dict):
+        err = parsed.get('error')
+        if isinstance(err, dict):
+            msg = err.get('message') or err.get('code') or ''
+            code = err.get('code') or err.get('type') or ''
+            if isinstance(msg, str) and msg.strip():
+                text = f'{code}: {msg.strip()}' if isinstance(code, str) and code and code not in msg else msg.strip()
+        else:
+            for k in ('message', 'detail', 'error'):
+                v = parsed.get(k)
+                if isinstance(v, str) and v.strip():
+                    text = v.strip()
+                    break
+    text = re.sub(r'\s+', ' ', text).strip()
+    return text[:220] + ('…' if len(text) > 220 else '')
+
+
+def call(settings, body=None, _retried_tokens=False):
     base = endpoint(settings['baseUrl'], settings['provider'])
     headers = {'Accept': 'application/json'}
     if settings.get('apiKey'):
@@ -99,6 +289,15 @@ def call(settings, body=None):
                     base + ('/models' if body is None else '/chat/completions'),
                     headers=headers, json=body, allow_redirects=False, timeout=(6, 90), stream=True) as response:
                 if not 200 <= response.status_code < 300:
+                    detail = _error_detail(response)
+                    if (response.status_code == 400 and not _retried_tokens
+                            and isinstance(body, dict) and 'max_tokens' in body
+                            and 'max_completion_tokens' in detail.lower()):
+                        alt = dict(body)
+                        alt['max_completion_tokens'] = alt.pop('max_tokens')
+                        return call(settings, alt, _retried_tokens=True)
+                    if detail:
+                        raise ValueError(f'AI 服务返回 HTTP {response.status_code}：{detail}')
                     raise ValueError(f'AI 服务返回 HTTP {response.status_code}，请核对地址、密钥及模型权限')
                 raw = bytearray()
                 for block in response.iter_content(16384):
@@ -175,6 +374,42 @@ class WorkspaceAI:
             raise ValueError('服务已连接，但模型列表中没有该 ID。请确认模型已安装或有访问权限。')
         return {'ok':True}
 
+    def detect(self, options):
+        with LOCK:
+            self.check(options)
+            old = self.read()
+        provider, vendor, candidates = normalize_detect_urls(options.get('baseUrl', ''))
+        key = string(options.get('apiKey', ''), 4096)
+        clear_key = bool(options.get('clearKey'))
+        if not key and not clear_key and old.get('provider') == provider and old.get('baseUrl') in candidates:
+            key = old.get('apiKey', '')
+        if key and not re.fullmatch(r'[!-~]+', key):
+            raise ValueError('请填写有效的 API Key')
+        if provider == 'cloud' and not key:
+            raise ValueError('检测云端模型列表需要填写 API Key')
+
+        last_err = None
+        for candidate in candidates:
+            probe_cfg = {'provider': provider, 'baseUrl': candidate, 'apiKey': key}
+            try:
+                payload = call(probe_cfg)
+            except ValueError as exc:
+                last_err = exc
+                continue
+            model_ids = extract_model_ids(payload)
+            if not model_ids:
+                last_err = ValueError('服务已连接，但未返回兼容的模型列表')
+                continue
+            current_model = string(options.get('model', ''), 160) if isinstance(options.get('model'), str) else ''
+            return {
+                'provider': provider,
+                'vendor': vendor,
+                'baseUrl': candidate,
+                'models': model_ids,
+                'recommendedModel': pick_recommended_model(model_ids, current_model),
+            }
+        raise last_err or ValueError('无法读取 AI 服务，请检查地址、密钥和网络')
+
     def translate(self, options):
         cfg = self.active(options)
         src, dst = (string(options.get(k), 20) for k in ('source','target'))
@@ -248,13 +483,13 @@ def extract_values(content, expected):
         raise FormatError(UNMATCHED)
     text = content.strip()
     blocks = re.findall(r'`{3}(?:json)?\s*([\s\S]*?)`{3}', text, re.I)
-    decoder = json.JSONDecoder()
+    decoder = json.JSONDecoder(strict=False)
     for source in [*blocks, text]:
         source = source.strip()
         if not source:
             continue
         try:
-            values = aligned(json.loads(source), expected)
+            values = aligned(json.loads(source, strict=False), expected)
         except json.JSONDecodeError:
             values = None
         if values is not None:
@@ -294,13 +529,19 @@ def deepseek(cfg):
     return host == 'deepseek.com' or host.endswith('.deepseek.com')
 
 
+def uses_max_completion_tokens(cfg):
+    model = (cfg.get('model') or '').strip().lower()
+    return bool(re.match(r'^(?:o[134](?:$|[-.])|gpt-[56](?:$|[-.]))', model))
+
+
 def request(cfg, src, dst, items, state, retry=False):
     if state['calls'] >= MAX_CALLS:
         raise FormatError(UNMATCHED)
-    masked = [mask(text) for text,_,_ in items]
+    masked = [mask(text, src, dst) for text,_,_ in items]
     texts = [v[0] for v in masked]
     budget = max(state['budget'], min(4096, max(128, 3*sum(map(len,texts))+16*len(texts))))
-    body = dict(model=cfg['model'], stream=False, max_tokens=budget,
+    token_param = 'max_completion_tokens' if uses_max_completion_tokens(cfg) else 'max_tokens'
+    body = dict(model=cfg['model'], stream=False, **{token_param: budget},
         messages=[dict(role='system',content=prompt_for(cfg, src, dst, items, retry)),
                   dict(role='user',content=json.dumps(texts,ensure_ascii=False,separators=(',',':')))])
     if deepseek(cfg):
@@ -352,13 +593,57 @@ def _complete(cfg, src, dst, items, state, again=False):
         raise
 
 
+def _expand_lines(items, src=None, dst=None):
+    """Split multi-line items into single-line segments and detach leading icons/keywords."""
+    flat = []
+    plans = []
+    for text, role, terms in items:
+        normalized = text.replace('\r\n', '\n').replace('\r', '\n')
+        parts = []
+        for chunk in re.split(r'(\n+)', normalized):
+            if not chunk or chunk.startswith('\n') or not chunk.strip():
+                parts.append(('literal', chunk))
+                continue
+            m = re.match(r'^([ \t]*)(.*?)([ \t]*)$', chunk)
+            lead, core, trail = m.group(1), m.group(2), m.group(3)
+            prefix, body = _detach_prefix(core, src, dst)
+            if not body.strip():
+                parts.append(('literal', f'{lead}{prefix}{trail}'))
+                continue
+            masked_body, _ = mask(body, src, dst)
+            if not re.sub(r'~\d+~', '', masked_body).strip():
+                restored_body = re.sub(r'~(\d+)~', lambda mm: mask(body, src, dst)[1][int(mm[1])], masked_body)
+                parts.append(('literal', f'{lead}{prefix}{restored_body}{trail}'))
+                continue
+            line_terms = {k: v for k, v in terms.items() if k.casefold() in body.casefold()}
+            parts.append(('item', len(flat), f'{lead}{prefix}', trail))
+            flat.append((body, role, line_terms))
+        plans.append(parts)
+    return flat, plans
+
+
+def _reassemble_lines(plans, values):
+    out = []
+    for parts in plans:
+        buf = []
+        for entry in parts:
+            if entry[0] == 'literal':
+                buf.append(entry[1])
+            else:
+                _, idx, lead, trail = entry
+                buf.append(f'{lead}{values[idx]}{trail}')
+        out.append(''.join(buf))
+    return out
+
+
 def complete(cfg, src, dst, items):
+    flat, plans = _expand_lines(items, src, dst)
     state = {'calls': 0, 'tokens': 0, 'seen': False, 'budget': 0}
     try:
-        values = _complete(cfg, src, dst, items, state)
+        values = _complete(cfg, src, dst, flat, state) if flat else []
     except FormatError as exc:
         message = str(exc)
         if message and not message.endswith(RETRIED):
             message += RETRIED
         raise ValueError(message or UNMATCHED + RETRIED) from None
-    return values, state['tokens'] if state['seen'] else None
+    return _reassemble_lines(plans, values), state['tokens'] if state['seen'] else None

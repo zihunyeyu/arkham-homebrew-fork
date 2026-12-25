@@ -9,6 +9,14 @@ export interface AISettings {
   prompts: Record<string, string>
 }
 
+export interface AIDetectResult {
+  provider: 'local' | 'cloud'
+  vendor: string
+  baseUrl: string
+  models: string[]
+  recommendedModel: string
+}
+
 export interface TranslationInput {
   text: string
   role: 'title' | 'rules' | 'trait' | 'flavor'
@@ -41,6 +49,15 @@ export function saveAISettings(settings: AISettings & { apiKey?: string; clearKe
 }
 export function testAISettings(revision: string) {
   return request<{ok: boolean}>('test', 'POST', { revision })
+}
+export function detectAISettings(params: {
+  revision: string
+  baseUrl: string
+  apiKey?: string
+  clearKey?: boolean
+  model?: string
+}) {
+  return request<AIDetectResult>('detect', 'POST', params)
 }
 export function translateFields(settings: AISettings, source: string, target: string, fields: TranslationInput[]) {
   return request<TranslationResult>('translate', 'POST', { revision: settings.revision, source, target, fields })
