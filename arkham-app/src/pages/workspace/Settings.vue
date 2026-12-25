@@ -25,6 +25,21 @@
           <AiSettings v-if="aiOpen" @busy="aiBusy = $event" />
         </n-modal>
 
+        <section class="settings-section ai-entry">
+          <div>
+            <h3>{{ uiText('通用推送目标配置', 'Push Target Profiles') }}</h3>
+            <p>{{ uiText('管理多个与下游解耦的推送目标端点（支持 JSON 信封 / Multipart 表单流、Bearer 与自定义 Header 鉴权、扩展 Meta JSON）。', 'Manage decoupled push target profiles (JSON envelope or multipart form-data, Bearer or custom header auth, extra meta JSON).') }}</p>
+          </div>
+          <n-button type="primary" secondary @click="pushProfilesOpen = true">
+            <template #icon><n-icon :component="ProfileManageIcon" /></template>
+            {{ uiText('管理目标', 'Manage Profiles') }}
+          </n-button>
+        </section>
+        <n-modal v-model:show="pushProfilesOpen" preset="card" style="width:min(720px,94vw);max-height:92dvh;overflow:auto"
+          :title="uiText('通用推送目标配置', 'Push Target Profiles')">
+          <PushTargetProfileManager v-if="pushProfilesOpen" />
+        </n-modal>
+
         <!-- GitHub图床设置 -->
         <div class="settings-section">
           <h3>{{ $t('settings.sections.github.title') }}</h3>
@@ -189,6 +204,8 @@ import { ConfigService, WorkspaceService } from '@/api';
 import { GitHubService } from '@/api/github-service';
 import type { ConfigData, TreeOption, GitHubRepository } from '@/api/types';
 import { setLanguage, interfaceLanguages } from '@/locales';
+import PushTargetProfileManager from '@/components/PushTargetProfileManager.vue';
+import { ProfileManageIcon } from '@/components/icons/StandardExportIcons';
 
 // 扩展TreeOption类型以包含相对路径
 interface ExtendedTreeOption extends TreeOption {
@@ -199,6 +216,7 @@ interface ExtendedTreeOption extends TreeOption {
 const { t } = useI18n();
 const aiOpen = ref(false);
 const aiBusy = ref(false);
+const pushProfilesOpen = ref(false);
 const aiTitle = computed(() => uiText('AI 翻译', 'AI translation'));
 
 // 响应式数据

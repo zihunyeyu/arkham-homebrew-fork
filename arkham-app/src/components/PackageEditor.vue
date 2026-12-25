@@ -196,6 +196,34 @@
 
             <!-- 卡牌列表 -->
             <div class="cards-content">
+              <div v-if="packageData.cards && packageData.cards.length > 0" class="cards-filter-bar">
+                <n-input
+                  v-model:value="cardFilterQuery"
+                  size="small"
+                  clearable
+                  style="max-width: 240px;"
+                  :placeholder="uiText('筛选卡名 / 编号 / 文件名…', 'Filter name / # / file…')"
+                />
+                <n-checkbox v-model:checked="cardMultiSelectMode" size="small">
+                  {{ uiText('多选导出 / 推送', 'Multi-select') }}
+                </n-checkbox>
+                <template v-if="cardMultiSelectMode">
+                  <n-button size="tiny" @click="selectAllFilteredPackageCards">
+                    {{ uiText('全选当前', 'Select all') }}
+                  </n-button>
+                  <n-button size="tiny" :disabled="selectedPackageCardPaths.length === 0" @click="selectedPackageCardPaths = []">
+                    {{ uiText('清空', 'Clear') }}
+                  </n-button>
+                  <n-button
+                    size="tiny"
+                    type="primary"
+                    :disabled="selectedPackageCardPaths.length === 0"
+                    @click="openPackageStandardModal('multi', 'export')"
+                  >
+                    {{ uiText(`导出 / 推送已选 (${selectedPackageCardPaths.length})`, `Export / Push (${selectedPackageCardPaths.length})`) }}
+                  </n-button>
+                </template>
+              </div>
               <div v-if="!packageData.cards || packageData.cards.length === 0" class="empty-cards">
                 <n-empty :description="t('contentPackage.cards.empty.title')">
                   <template #icon>
@@ -207,8 +235,15 @@
                 </n-empty>
               </div>
               <div v-else class="cards-grid">
-                <div v-for="(card, index) in sortedCards" :key="card.filename" class="card-item"
-                  :class="{ 'unsupported': getCardStatus(card.filename).version !== '2.0' }">
+                <div v-for="(card, index) in filteredSortedCards" :key="card.filename" class="card-item"
+                  :class="{ 'unsupported': getCardStatus(card.filename).version !== '2.0', 'is-multi-selected': cardMultiSelectMode && selectedPackageCardPaths.includes(card.filename) }">
+                  <n-checkbox
+                    v-if="cardMultiSelectMode"
+                    class="card-select-checkbox"
+                    :checked="selectedPackageCardPaths.includes(card.filename)"
+                    @update:checked="(checked: boolean) => togglePackageCardSelection(card.filename, checked)"
+                    @click.stop
+                  />
                   <!-- 状态图标 - 左上角 -->
                   <div v-if="hasBothUrls(card)" class="status-icon">
                     <n-icon :component="hasCloudUrls(card) ? CloudOutline : FolderOutline" size="18"
@@ -500,6 +535,35 @@
                   {{ t('contentPackage.export.modPack.button') }}
                 </n-button>
               </section>
+
+              <section class="export-row">
+                <div class="format-info">
+                  <h5>{{ uiText('标准化导出与通用推送', 'Standard Export & Generic Push') }}</h5>
+                  <p>{{ uiText('整包导出标准 ZIP（pack.json + cards.json + cards/），或按自定义 Target Profile 推送给任意下游引擎 / Webhook。', 'Export standard ZIP (pack.json + cards.json + cards/) or push via customizable Target Profiles to any downstream endpoint.') }}</p>
+                </div>
+                <div class="export-state">
+                  <strong>{{ uiText('跨平台通用', 'Decoupled') }}</strong>
+                  <span>ZIP · Push v1</span>
+                </div>
+                <n-space :size="8" vertical>
+                  <n-button type="primary" :disabled="!packageData.cards?.length" @click="openPackageStandardModal('package', 'export')">
+                    <template #icon><n-icon :component="StandardExportIcon" /></template>
+                    {{ uiText('标准 ZIP 导出', 'Export ZIP') }}
+                  </n-button>
+                  <n-button secondary :disabled="!packageData.cards?.length" @click="openPackageStandardModal('package', 'push')">
+                    <template #icon><n-icon :component="PushGatewayIcon" /></template>
+                    {{ uiText('推送到目标', 'Push to Target') }}
+                  </n-button>
+                </n-space>
+              </section>
+
+              <StandardExportPushModal
+                v-model:show="showPackageStandardModal"
+                :mode="packageStandardMode"
+                :initial-tab="packageStandardTab"
+                :card-paths="packageStandardMode === 'multi' ? selectedPackageCardPaths : []"
+                :package-path="packageData.path || null"
+              />
 
               <!-- ArkhamDB导出日志对话框 -->
               <n-modal v-model:show="showArkhamdbExportLogsDialog" preset="dialog" :title="exportDialogTitle" style="width: min(800px, 94vw);">
@@ -1006,6 +1070,10 @@ import { CardService } from '@/api/card-service';
 import { ConfigService } from '@/api/config-service';
 import { ImageHostService } from '@/api/image-host-service';
 import { ContentPackageService } from '@/api/content-package-service';
+import { uiText } from '@/locales';
+import StandardExportPushModal from './StandardExportPushModal.vue';
+import { PushGatewayIcon, StandardExportIcon } from './icons/StandardExportIcons';
+import type { SelectionMode } from '@/types/standard-export';
 import { v4 as uuidv4 } from 'uuid';
 import CardFileBrowser from '@/components/CardFileBrowser.vue';
 import UniversalUploadDialog from './UniversalUploadDialog.vue';
@@ -1147,6 +1215,32 @@ const modStoryKind = ref<'campaign' | 'standalone' | 'challenge' | 'variant'>('c
 const modPackVersion = ref('0.1.0');
 const modPackSyncDir = ref('');
 const modPackGroup = ref('');
+const showPackageStandardModal = ref(false);
+const packageStandardMode = ref<SelectionMode>('package');
+const packageStandardTab = ref<'export' | 'push'>('export');
+const cardFilterQuery = ref('');
+const cardMultiSelectMode = ref(false);
+const selectedPackageCardPaths = ref<string[]>([]);
+
+function openPackageStandardModal(mode: SelectionMode, tab: 'export' | 'push') {
+  packageStandardMode.value = mode;
+  packageStandardTab.value = tab;
+  showPackageStandardModal.value = true;
+}
+
+function togglePackageCardSelection(filename: string, checked: boolean) {
+  if (checked) {
+    if (!selectedPackageCardPaths.value.includes(filename)) {
+      selectedPackageCardPaths.value = [...selectedPackageCardPaths.value, filename];
+    }
+  } else {
+    selectedPackageCardPaths.value = selectedPackageCardPaths.value.filter((p) => p !== filename);
+  }
+}
+
+function selectAllFilteredPackageCards() {
+  selectedPackageCardPaths.value = filteredSortedCards.value.map((c) => c.filename);
+}
 const modPackKindOptions = computed(() => [
   { label: t('contentPackage.export.modPack.kinds.auto'), value: 'auto' },
   { label: t('contentPackage.export.modPack.kinds.story'), value: 'story' },
@@ -1293,6 +1387,16 @@ const sortedCards = computed(() => {
     return nameA.localeCompare(nameB, undefined, { numeric: true, sensitivity: 'base' });
   });
   return arr;
+});
+
+const filteredSortedCards = computed(() => {
+  const q = cardFilterQuery.value.trim().toLowerCase();
+  if (!q) return sortedCards.value;
+  return sortedCards.value.filter((card) => {
+    const status: any = getCardStatus(card.filename);
+    const hay = `${status?.name || ''} ${status?.cardNumber || ''} ${card.filename}`.toLowerCase();
+    return hay.includes(q);
+  });
 });
 
 // 编辑表单数据
@@ -2266,6 +2370,13 @@ const startBatchUpload = async () => {
           );
           if (backResult.code === 0 && backResult.data?.url) {
             uploadedUrls.back = backResult.data.url;
+          }
+        } else {
+          const backCardType = parsedCard.back?.type || '';
+          if (backCardType === '玩家卡背') {
+            uploadedUrls.back = "https://steamusercontent-a.akamaihd.net/ugc/2342503777940352139/A2D42E7E5C43D045D72CE5CFC907E4F886C8C690/";
+          } else if (backCardType === '遭遇卡背') {
+            uploadedUrls.back = "https://steamusercontent-a.akamaihd.net/ugc/2342503777940351785/F64D8EFB75A9E15446D24343DA0A6EEF5B3E43DB/";
           }
         }
 
@@ -3507,6 +3618,26 @@ onUnmounted(abortPreviewGeneration);
   justify-content: center;
   height: 100%;
   min-height: 300px;
+}
+
+.cards-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 0 1rem 0.5rem;
+}
+
+.card-item.is-multi-selected {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 1px var(--blue);
+}
+
+.card-select-checkbox {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 4;
 }
 
 .cards-grid {

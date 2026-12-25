@@ -57,6 +57,12 @@
         <n-text depth="3" v-if="showOnlyBookmarks && !hasBookmarkedCards">
           {{ $t('workspaceMain.fileTree.bookmarks.emptyHint') }}
         </n-text>
+        <div v-if="multiSelectMode && selectedCardPaths.length > 0" class="multi-export-bar">
+          <n-button size="tiny" type="primary" block @click="openMultiStandardExport(selectedCardPaths)">
+            <template #icon><n-icon :component="StandardExportIcon" /></template>
+            {{ uiText(`标准导出 / 推送 (${selectedCardPaths.length})`, `Export / Push (${selectedCardPaths.length})`) }}
+          </n-button>
+        </div>
       </div>
       <n-spin :show="loading">
         <VirtualFileTree
@@ -101,6 +107,12 @@
     <n-dropdown placement="bottom-start" trigger="manual" :x="contextMenuX" :y="contextMenuY"
       :options="contextMenuOptions" :show="showContextMenu" @clickoutside="showContextMenu = false"
       @select="handleContextMenuSelect" />
+
+    <StandardExportPushModal
+      v-model:show="showStandardExportModal"
+      :mode="standardExportMode"
+      :card-paths="standardExportPaths"
+    />
 
     <!-- 新建文件夹对话框 -->
     <n-modal v-model:show="showCreateFolderDialog">
@@ -656,6 +668,10 @@ import {
 
 // 导入API服务
 import { WorkspaceService, ApiError, CardService, TtsExportService, ArkhamDBService, ConfigService } from '@/api';
+import { uiText } from '@/locales';
+import StandardExportPushModal from './StandardExportPushModal.vue';
+import { StandardExportIcon } from './icons/StandardExportIcons';
+import type { SelectionMode } from '@/types/standard-export';
 import type { CardData, ExportCardParams, ArkhamDBContentPack, FileNodeData } from '@/api/types';
 
 interface Props {
@@ -675,7 +691,7 @@ const emit = defineEmits<{
   'refresh-file-tree': [];
 }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const message = useMessage();
 
 // ---------- 渲染常量：图标映射与样式（外提 + markRaw，避免重复分配） ----------
@@ -760,7 +776,8 @@ const advancedExportParams = ref<ExportCardParams>(getDefaultAdvancedExportParam
 // 高级导出参数选项
 const formatOptions = computed(() => [
   { label: t('workspaceMain.fileTree.advancedExport.format.png'), value: 'PNG' },
-  { label: t('workspaceMain.fileTree.advancedExport.format.jpg'), value: 'JPG' }
+  { label: t('workspaceMain.fileTree.advancedExport.format.jpg'), value: 'JPG' },
+  { label: String(locale.value).startsWith('zh') ? 'PSD（分层可微调）' : 'PSD (Layered)', value: 'PSD' }
 ]);
 
 const qualityOptions = computed(() => [
@@ -925,6 +942,49 @@ const selectedKeys = ref<Array<string | number>>([]);
 
 // 多选模式相关状态
 const multiSelectMode = ref(false);
+const showStandardExportModal = ref(false);
+const standardExportMode = ref<SelectionMode>('multi');
+const standardExportPaths = ref<string[]>([]);
+
+function collectCardPathsFromNodes(nodes: TreeOption[]): string[] {
+  const out: string[] = [];
+  const walk = (list: TreeOption[]) => {
+    for (const node of list) {
+      if (node.type === 'card' && typeof node.path === 'string' && node.path) {
+        out.push(node.path);
+      }
+      if (Array.isArray(node.children) && node.children.length > 0) {
+        walk(node.children);
+      }
+    }
+  };
+  walk(nodes);
+  return out;
+}
+
+const selectedCardPaths = computed(() => {
+  const keySet = new Set(selectedKeys.value);
+  const paths: string[] = [];
+  const walk = (nodes: TreeOption[]) => {
+    for (const node of nodes) {
+      if (node.type === 'card' && keySet.has(node.key) && typeof node.path === 'string' && node.path) {
+        paths.push(node.path);
+      }
+      if (Array.isArray(node.children) && node.children.length > 0) {
+        walk(node.children);
+      }
+    }
+  };
+  walk(fileTreeData.value || []);
+  return paths;
+});
+
+function openMultiStandardExport(paths: string[], mode: SelectionMode = 'multi') {
+  if (!paths.length) return;
+  standardExportMode.value = mode;
+  standardExportPaths.value = [...new Set(paths)];
+  showStandardExportModal.value = true;
+}
 
 // 右键菜单
 const showContextMenu = ref(false);
@@ -1104,6 +1164,11 @@ function menuForNode(target?: TreeOption | null) {
       label: t('workspaceMain.fileTree.contextMenu.advancedExport'),
       key: 'advanced-export',
       icon: () => h(NIcon, { component: SettingsOutline })
+    });
+    options.push({
+      label: uiText('标准导出 / 推送…', 'Standard Export / Push…'),
+      key: 'standard-export-push',
+      icon: () => h(NIcon, { component: StandardExportIcon })
     });
   }
 
@@ -2275,6 +2340,17 @@ const handleContextMenuSelect = (key: string) => {
     case 'advanced-export':
       startAdvancedExportProcess();
       break;
+    case 'standard-export-push': {
+      const target = contextMenuTarget.value;
+      if (multiSelectMode.value && selectedCardPaths.value.length > 1) {
+        openMultiStandardExport(selectedCardPaths.value, 'multi');
+      } else if (target?.type === 'card' && typeof target.path === 'string') {
+        openMultiStandardExport([target.path], 'single');
+      } else if (target) {
+        openMultiStandardExport(collectCardPathsFromNodes([target]), 'multi');
+      }
+      break;
+    }
     case 'copy':
       handleCopy();
       break;

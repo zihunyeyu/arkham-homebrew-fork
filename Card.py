@@ -143,6 +143,7 @@ class Card:
                 self.rich_renderer.line_spacing_multiplier = 1.15
                 self.rich_renderer.compact_punctuation = True
         self.last_render_list: list[RenderItem] = []
+        self.vector_svg_icons: list[dict] = []
 
     def copy_circle_to_image(self, reference_image: Image, source_params, target_params):
         """
@@ -1627,7 +1628,24 @@ class Card:
 
             w, h = actual_size
             box = (center[0] - w // 2, center[1] - h // 2, w, h)
-            self.paste_image(im, adjust_box(box, layout), 'contain')
+            target_box = adjust_box(box, layout)
+            svg_source = im.info.get('svg_source') if isinstance(im, Image.Image) and isinstance(getattr(im, 'info', None), dict) else None
+            if svg_source:
+                tx, ty, tw, th = target_box
+                self.vector_svg_icons.append({
+                    'kind': 'encounter',
+                    'svg_source': svg_source,
+                    'x': tx,
+                    'y': ty,
+                    'width': tw,
+                    'height': th,
+                    'invert': False,
+                })
+                from bin.card_icons import render_svg_image
+                im = render_svg_image(svg_source, tw, th, invert=False)
+                self.paste_image(im, target_box, 'stretch')
+            else:
+                self.paste_image(im, target_box, 'contain')
 
     def _paste_by_center(self, image, center_point, size):
         """
@@ -1881,11 +1899,29 @@ class Card:
                 side = 27
             pos_right = (pos_right[0] + tx, pos_right[1] + ty)
             box = (pos_icon[0] + 12 + dx - side // 2, pos_icon[1] + 15 + dy - side // 2, side, side)
-            self.paste_image(
-                footer_icon_copy,
-                adjust_box(box, footer_icon_layout),
-                'stretch'
-            )
+            target_box = adjust_box(box, footer_icon_layout)
+            svg_source = footer_icon.info.get('svg_source') if footer_icon and isinstance(getattr(footer_icon, 'info', None), dict) else None
+            if svg_source:
+                ix, iy, iw, ih = target_box
+                is_inverted = (self.card_type == '故事卡')
+                self.vector_svg_icons.append({
+                    'kind': 'footer',
+                    'svg_source': svg_source,
+                    'x': ix,
+                    'y': iy,
+                    'width': iw,
+                    'height': ih,
+                    'invert': is_inverted,
+                })
+                from bin.card_icons import render_svg_image
+                direct_icon = render_svg_image(svg_source, iw, ih, invert=is_inverted)
+                self.paste_image(direct_icon, target_box, 'stretch')
+            else:
+                self.paste_image(
+                    footer_icon_copy,
+                    target_box,
+                    'stretch'
+                )
         elif footer_icon_font:
             self.draw_centered_text(
                 position=(pos_icon[0], pos_icon[1] + 10),

@@ -150,9 +150,9 @@
                             @add-multi-select-item="addMultiSelectItem(field, $event)"
                             @remove-multi-select-item="removeMultiSelectItem(field, $event)"
                             @remove-image="removeImage(field)">
-                            <template v-if="field.key === 'picture_base64' && sideCardData.picture_base64" #editor>
+                            <template v-if="field.key === 'picture_base64' && effectivePictureSrc" #editor>
                                 <IllustrationLayoutEditor
-                                    :image-src="sideCardData.picture_base64"
+                                    :image-src="effectivePictureSrc"
                                     :layout="sideCardData.picture_layout"
                                     :card-type="sideCardData.type"
                                     :special-type="sideCardData.special_type"
@@ -220,6 +220,7 @@ import BodyRichTextEditor from './BodyRichTextEditor.vue';
 import IllustrationLayoutEditor from './IllustrationLayoutEditor.vue';
 import TextBoundaryEditor from './TextBoundaryEditor.vue';
 import InvestigatorBackOrder from './InvestigatorBackOrder.vue';
+import { WorkspaceService } from '@/api';
 
 interface Props {
     side: 'front' | 'back';
@@ -252,6 +253,39 @@ const message = useMessage();
 
 // 当前面的数据（使用响应式引用确保数据独立）
 const sideCardData = reactive({ ...props.cardData });
+
+// 兼容仅包含 picture_path（如中文重制工程）的卡牌：加载工作区插画供编辑器预览与排版
+const resolvedPictureFromPath = ref('');
+let picturePathLoadSeq = 0;
+
+watch(
+    () => [sideCardData.picture_base64, sideCardData.picture_path] as const,
+    async ([base64Val, pathVal]) => {
+        const seq = ++picturePathLoadSeq;
+        if (base64Val) {
+            resolvedPictureFromPath.value = '';
+            return;
+        }
+        const cleanPath = typeof pathVal === 'string' ? pathVal.trim() : '';
+        if (!cleanPath) {
+            resolvedPictureFromPath.value = '';
+            return;
+        }
+        try {
+            const dataUrl = await WorkspaceService.getImageContent(cleanPath);
+            if (seq === picturePathLoadSeq && !sideCardData.picture_base64) {
+                resolvedPictureFromPath.value = dataUrl || '';
+            }
+        } catch {
+            if (seq === picturePathLoadSeq) {
+                resolvedPictureFromPath.value = '';
+            }
+        }
+    },
+    { immediate: true }
+);
+
+const effectivePictureSrc = computed(() => sideCardData.picture_base64 || resolvedPictureFromPath.value || '');
 
 // 计算属性
 const sideTitle = computed(() => {
@@ -484,6 +518,9 @@ const getDeepValue = (obj: any, path: string) => {
 
 // 工具函数：获取字段值
 const getFieldValue = (field: FormField) => {
+    if (field.key === 'picture_base64') {
+        return effectivePictureSrc.value;
+    }
     // 旧场景、密谋卡的正面常省略 is_back。与制图器一致，仅在读取时补默认值。
     if (field.key === 'is_back' && (sideCardData.type === '场景卡' || sideCardData.type === '密谋卡')) {
         return sideCardData.is_back ?? false;
@@ -742,8 +779,15 @@ const setFieldValue = (field: FormField, value: any) => {
             sideCardData.signature_base = '';
             updateSideData('signature_base', '');
         }
-        if (field.key === 'picture_base64' && value !== sideCardData.picture_base64 && sideCardData.picture_layout) {
-            updateSideData('picture_layout', {mode: 'auto'});
+        if (field.key === 'picture_base64') {
+            if (value !== effectivePictureSrc.value && sideCardData.picture_layout) {
+                updateSideData('picture_layout', {mode: 'auto'});
+            }
+            if (sideCardData.picture_path) {
+                sideCardData.picture_path = '';
+                updateSideData('picture_path', '');
+            }
+            resolvedPictureFromPath.value = '';
         }
         setDeepValue(sideCardData, field.key, value);
         // 通知父组件数据变化

@@ -128,8 +128,7 @@ def adjust_box(box, layout):
             y + h // 2 - height // 2 + round(h * layout['y'] / 100), width, height)
 
 
-@lru_cache(maxsize=16)
-def svg_png(source):
+def _validate_svg_text(source: bytes) -> str:
     if not source or len(source) > MAX_SVG:
         raise ValueError('SVG 为空或超过 2 MB')
     try:
@@ -149,24 +148,60 @@ def svg_png(source):
             key = key.split('}')[-1].lower()
             if key.startswith('on') or (key in ('href', 'src') and not value.startswith('#')):
                 raise ValueError('SVG 图标不支持脚本和外部资源')
+    return text
+
+
+@lru_cache(maxsize=128)
+def svg_png_at_size(source: bytes, target_w: int, target_h: int, invert: bool = False) -> bytes:
+    """直接按目标像素尺寸光栅化 SVG（居中保持长宽比），避免先 512px 再强缩导致发糊。"""
+    text = _validate_svg_text(source)
+    tw = max(1, int(round(target_w)))
+    th = max(1, int(round(target_h)))
     try:
         from resvg_py import svg_to_bytes
     except ImportError as exc:
         raise ValueError('请安装 resvg-py 以支持 SVG 图标') from exc
     try:
-        png = svg_to_bytes(svg_string=text, width=512, height=512, skip_system_fonts=True)
+        # resvg 按 width/height 等比缩放至不超过目标尺寸，避免失真
+        png = svg_to_bytes(svg_string=text, width=tw, height=th, skip_system_fonts=True)
         with Image.open(io.BytesIO(png)) as source_image:
             im = source_image.convert('RGBA')
         if not im.getbbox():
             raise ValueError()
     except Exception as exc:
         raise ValueError('无法绘制 SVG，请检查画布和可见路径') from exc
-    # 原生页脚采用拉伸模式，先补透明边以保留矢量图标的长宽比与画布留白。
-    square = Image.new('RGBA', (512, 512))
-    square.paste(im, ((512 - im.width) // 2, (512 - im.height) // 2))
+
+    if im.width > tw or im.height > th:
+        im.thumbnail((tw, th), Image.Resampling.LANCZOS)
+
+    canvas = Image.new('RGBA', (tw, th), (0, 0, 0, 0))
+    canvas.paste(im, ((tw - im.width) // 2, (th - im.height) // 2))
+
+    if invert:
+        r, g, b, a = canvas.split()
+        canvas = Image.merge('RGBA', (
+            r.point(lambda x: 255 - x),
+            g.point(lambda x: 255 - x),
+            b.point(lambda x: 255 - x),
+            a,
+        ))
+
     buffer = io.BytesIO()
-    square.save(buffer, 'PNG')
+    canvas.save(buffer, 'PNG')
     return buffer.getvalue()
+
+
+def render_svg_image(source: bytes, target_w: int, target_h: int, invert: bool = False) -> Image.Image:
+    png = svg_png_at_size(source, max(1, int(round(target_w))), max(1, int(round(target_h))), invert)
+    with Image.open(io.BytesIO(png)) as im:
+        out = im.copy()
+    out.info['svg_source'] = source
+    return out
+
+
+@lru_cache(maxsize=16)
+def svg_png(source):
+    return svg_png_at_size(source, 512, 512, False)
 
 
 def png_url(png):
@@ -256,15 +291,19 @@ class IconStore:
         if not path:
             return None, None, None
         layout = self._layout(kind, path, card)
-        source, symbol = path, None
+        source, symbol, svg_raw = path, None, None
         if path.suffix.lower() == '.svg':
             with path.open('rb') as stream:
                 raw = stream.read(MAX_SVG + 1)
             source = io.BytesIO(svg_png(raw))
+            svg_raw = raw
             if kind == 'footer' and (layout is None or layout == DEFAULT):
                 symbol = identify(raw)
         with Image.open(source) as im:
-            return im.copy(), placement(layout) if layout else None, symbol
+            copied = im.copy()
+            if svg_raw is not None:
+                copied.info['svg_source'] = svg_raw
+            return copied, placement(layout) if layout else None, symbol
 
     def dependencies(self, card):
         result = []

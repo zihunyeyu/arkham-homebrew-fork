@@ -24,6 +24,7 @@ from bin.deck_exporter import DeckExporter
 from bin.logger import logger_manager
 from bin.tts_card_converter import TTSCardConverter
 from bin.content_package_manager import ContentPackageManager
+from bin.incremental_export import DEFAULT_BACK_TYPES
 from Card import Card
 
 # 导入卡牌生成相关模块
@@ -707,7 +708,7 @@ class WorkspaceManager:
         self.deck_exporter = DeckExporter(self)
 
         self._export_helper = None
-        self.card_lock = threading.Lock()
+        self.card_lock = threading.RLock()
 
         # 初始化缓存相关属性
         self._card_type_cache = {}
@@ -1688,7 +1689,7 @@ class WorkspaceManager:
 
         return cropped_image
 
-    def generate_card_image(self, json_data: Dict[str, Any], silence=False):
+    def generate_card_image(self, json_data: Dict[str, Any], silence=False, skip_svg_icons: bool = False):
         """
         生成卡图
 
@@ -1789,56 +1790,63 @@ class WorkspaceManager:
                         picture_path=self.get_card_base64(json_data)
                     )
 
-            icons = IconStore(self)
-            encounter, layout = icons.load('encounter', json_data)
-            if encounter:
-                card.set_encounter_icon(encounter, layout=layout, encounter_group=json_data.get('encounter_group'))
+                icons = IconStore(self)
+                encounter, layout = icons.load('encounter', json_data)
+                if encounter:
+                    has_svg = isinstance(getattr(encounter, 'info', None), dict) and bool(encounter.info.get('svg_source'))
+                    if not (skip_svg_icons and has_svg):
+                        card.set_encounter_icon(encounter, layout=layout, encounter_group=json_data.get('encounter_group'))
 
-            # 画页脚
-            illustrator = ""
-            footer_copyright = ""
-            encounter_group_number = ""
-            card_number = ""
-            if not silence:
-                illustrator = json_data.get('illustrator', '')
-                footer_copyright = json_data.get('footer_copyright', '')
-                if (footer_copyright and footer_copyright == '') or not footer_copyright:
-                    footer_copyright = self.config.get('footer_copyright', '')
+                # 画页脚（保持在 card_lock 内，防止并发线程 silence=True 时误伤页脚文字）
+                illustrator = ""
+                footer_copyright = ""
+                encounter_group_number = ""
+                card_number = ""
+                if not silence:
+                    illustrator = json_data.get('illustrator', '')
+                    footer_copyright = json_data.get('footer_copyright', '')
+                    if (footer_copyright and footer_copyright == '') or not footer_copyright:
+                        footer_copyright = self.config.get('footer_copyright', '')
 
-                encounter_group_number = json_data.get('encounter_group_number', '')
-                card_number = json_data.get('card_number', '')
-            # 两种小卡均无标准页脚区。
-            if card_type not in ('调查员小卡', '遭遇小卡') and not card_type.startswith('异画-') and not json_data.get('hide_footer'):
-                # 画图标
-                footer_icon_font_value = json_data.get('footer_icon_font', '') or None
-                footer_icon, footer_layout, pack = icons.load_with_symbol('footer', json_data)
+                    encounter_group_number = json_data.get('encounter_group_number', '')
+                    card_number = json_data.get('card_number', '')
+                # 两种小卡均无标准页脚区。
+                if card_type not in ('调查员小卡', '遭遇小卡') and not card_type.startswith('异画-') and not json_data.get('hide_footer'):
+                    # 画图标
+                    footer_icon_font_value = json_data.get('footer_icon_font', '') or None
+                    footer_icon, footer_layout, pack = icons.load_with_symbol('footer', json_data)
+                    if skip_svg_icons and footer_icon is not None and isinstance(getattr(footer_icon, 'info', None), dict) and footer_icon.info.get('svg_source'):
+                        footer_icon = None
 
-                footer_effects = None
-                footer_opacity = None
-                footer_font_color = None
-                if card_type == '调查员':
-                    footer_style = json_data.get('investigator_footer_type', 'normal')
-                    if footer_style == 'big-art':
-                        footer_effects = [
-                            {"type": "glow", "size": 8, "spread": 22, "opacity": 36, "color": (3, 0, 0)},
-                            {"type": "stroke", "size": 2, "opacity": 63, "color": (165, 157, 153)}
-                        ]
-                        footer_opacity = 75
-                        footer_font_color = (3, 0, 0)
+                    footer_effects = None
+                    footer_opacity = None
+                    footer_font_color = None
+                    if card_type == '调查员':
+                        footer_style = json_data.get('investigator_footer_type', 'normal')
+                        if footer_style == 'big-art':
+                            footer_effects = [
+                                {"type": "glow", "size": 8, "spread": 22, "opacity": 36, "color": (3, 0, 0)},
+                                {"type": "stroke", "size": 2, "opacity": 63, "color": (165, 157, 153)}
+                            ]
+                            footer_opacity = 75
+                            footer_font_color = (3, 0, 0)
 
-                card.set_footer_information(
-                    illustrator,
-                    footer_copyright,
-                    encounter_group_number,
-                    card_number,
-                    footer_icon=footer_icon if not footer_icon_font_value else None,
-                    footer_icon_font=footer_icon_font_value if footer_icon_font_value else None,
-                    footer_icon_layout=footer_layout,
-                    footer_pack=pack,
-                    footer_effects=footer_effects,
-                    footer_opacity=footer_opacity,
-                    footer_font_color=footer_font_color
-                )
+                    card.set_footer_information(
+                        illustrator,
+                        footer_copyright,
+                        encounter_group_number,
+                        card_number,
+                        footer_icon=footer_icon if not footer_icon_font_value else None,
+                        footer_icon_font=footer_icon_font_value if footer_icon_font_value else None,
+                        footer_icon_layout=footer_layout,
+                        footer_pack=pack,
+                        footer_effects=footer_effects,
+                        footer_opacity=footer_opacity,
+                        footer_font_color=footer_font_color
+                    )
+                if not silence and json_data.get('layout_overrides'):
+                    from bin.text_layout_override import apply_layout_overrides
+                    apply_layout_overrides(self, card, json_data)
             return card
 
         except Exception as e:
@@ -2036,6 +2044,62 @@ class WorkspaceManager:
             logger_manager.exception(f"保存卡图失败: {e}")
             return False
 
+    def _has_custom_back(self, json_data: Dict[str, Any]) -> bool:
+        """判断双面卡牌是否包含需要导出图片的自定义背面"""
+        back = json_data.get('back')
+        if not isinstance(back, dict):
+            return False
+        back_type = str(back.get('type') or '').strip()
+        return bool(back_type and back_type not in DEFAULT_BACK_TYPES)
+
+    def _prepare_back_json_data(self, json_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """构造用于渲染双面卡背面的 JSON 数据（与 generate_double_sided_card_image 保持一致）"""
+        back_json_data = dict(json_data.get('back') or {})
+        if not back_json_data:
+            return None
+
+        if 'version' not in back_json_data:
+            back_json_data['version'] = json_data.get('version', '2.0')
+
+        kind = json_data.get('type')
+        if (kind in ('密谋卡', '地点卡') and json_data.get('art_version') == '2.0'
+                and back_json_data.get('type') in (kind, kind + '背')):
+            option = 'agenda_night' if kind == '密谋卡' else 'location_night'
+            back_json_data[option] = json_data.get(option, False)
+            back_json_data.setdefault('art_version', '2.0')
+
+        if 'front_name' not in back_json_data and isinstance(json_data.get('name'), str):
+            back_json_data['front_name'] = json_data.get('name')
+
+        back_json_data['is_back'] = True
+
+        if back_json_data.get('share_front_picture') in (1, '1'):
+            from bin.shared_picture import inherit_picture
+            inherit_picture(json_data, back_json_data)
+
+        return back_json_data
+
+    def _save_raw_bytes(self, data: bytes, filename: str, parent_path: Optional[str]) -> Optional[str]:
+        """将原始字节内容（如分层 PSD）保存到工作区并返回相对路径"""
+        try:
+            if parent_path and parent_path != '.':
+                if not self._is_path_in_workspace(parent_path):
+                    logger_manager.error(f"路径不在工作目录内: {parent_path}")
+                    return None
+                save_path = self._get_absolute_path(os.path.join(parent_path, filename))
+            else:
+                save_path = os.path.join(self.workspace_path, filename)
+
+            os.makedirs(os.path.dirname(save_path), exist_ok=True)
+            with open(save_path, 'wb') as f:
+                f.write(data)
+            rel_path = self._get_relative_path(save_path)
+            logger_manager.info(f"文件保存成功: {rel_path}")
+            return rel_path
+        except Exception as e:
+            logger_manager.exception(f"保存文件失败: {e}")
+            return None
+
     def save_card_image_enhanced(self, json_data: Dict[str, Any], filename: str,
                                  parent_path: Optional[str] = None, export_format: str = 'JPG',
                                  quality: int = 95, rotate_landscape: bool = False,
@@ -2069,7 +2133,86 @@ class WorkspaceManager:
             # 检查版本号判断是否为双面卡牌
             version = json_data.get('version', '')
 
+            if export_format.upper() == 'PSD':
+                from bin.psd_exporter import export_card_side_to_psd_bytes
+
+                if version == '2.0' and self._has_custom_back(json_data):
+                    front_bytes = export_card_side_to_psd_bytes(
+                        self, json_data, watermark=watermark, is_back=False, dpi=300
+                    )
+                    front_path = self._save_raw_bytes(front_bytes, f"{filename}_front.psd", parent_path)
+                    if front_path:
+                        saved_files.append(front_path)
+                        result['front_url'] = result['original_front_url'] = front_path
+
+                    back_json_data = self._prepare_back_json_data(json_data)
+                    if back_json_data:
+                        back_bytes = export_card_side_to_psd_bytes(
+                            self, back_json_data, watermark=watermark, is_back=True, dpi=300
+                        )
+                        back_path = self._save_raw_bytes(back_bytes, f"{filename}_back.psd", parent_path)
+                        if back_path:
+                            saved_files.append(back_path)
+                            result['back_url'] = result['original_back_url'] = back_path
+                else:
+                    front_bytes = export_card_side_to_psd_bytes(
+                        self, json_data, watermark=watermark, is_back=False, dpi=300
+                    )
+                    save_path = self._save_raw_bytes(front_bytes, f"{filename}.psd", parent_path)
+                    if save_path:
+                        saved_files.append(save_path)
+                        result['front_url'] = result['original_front_url'] = save_path
+
+                return result
+
             if version == '2.0':
+                if not self._has_custom_back(json_data):
+                    # 默认卡背或空背面不导出背面图片，仅生成并保存正面
+                    print("检测到默认卡背或空背面，仅保存正面卡图")
+                    front_card = self.generate_card_image(json_data)
+                    if front_card is None or front_card.image is None:
+                        print("生成正面卡图失败")
+                        return result
+
+                    image = watermark.apply(front_card.image, False) if watermark else front_card.image
+                    if rotate_landscape:
+                        width, height = image.size
+                        if width > height:
+                            original_front_filename = f"{filename}_front_original.{export_format.lower()}"
+                            front_path = self._save_single_image(
+                                image, original_front_filename, parent_path, export_format, quality, False
+                            )
+                            if front_path:
+                                saved_files.append(front_path)
+                                result['original_front_url'] = front_path
+                        card_thumbnail = self._generate_thumbnail(json_data, image)
+                        front_thumbnail_filename = f"{filename}_front_thumbnail.jpg"
+                        thumb_path = self._save_single_image(
+                            card_thumbnail.image, front_thumbnail_filename, parent_path, 'JPG', 60, False
+                        )
+                        if thumb_path:
+                            saved_files.append(thumb_path)
+                            result['front_thumbnail_url'] = thumb_path
+                        front_filename = f"{filename}_front.{export_format.lower()}"
+                        front_path = self._save_single_image(
+                            image, front_filename, parent_path, export_format, quality, True
+                        )
+                        if front_path:
+                            saved_files.append(front_path)
+                            result['front_url'] = front_path
+                            if not result['original_front_url']:
+                                result['original_front_url'] = front_path
+                    else:
+                        final_filename = f"{filename}.{export_format.lower()}"
+                        save_path = self._save_single_image(
+                            image, final_filename, parent_path, export_format, quality, False
+                        )
+                        if save_path:
+                            saved_files.append(save_path)
+                            result['front_url'] = result['original_front_url'] = save_path
+                    print(f"默认卡背跳过完成，共保存 {len(saved_files)} 个文件")
+                    return result
+
                 # 双面卡牌处理
                 print("检测到双面卡牌，开始保存正面和背面")
                 double_sided_result = self.generate_double_sided_card_image(json_data)
@@ -2917,17 +3060,56 @@ class WorkspaceManager:
 
             # 获取导出格式
             export_format = export_params.get('format', 'PNG').upper()
-            if export_format not in ['PNG', 'JPG']:
+            if export_format not in ['PNG', 'JPG', 'PSD']:
                 print(f"不支持的导出格式: {export_format}")
                 return False
+
+            if export_format == 'PSD':
+                from bin.psd_exporter import export_card_side_to_psd_bytes
+
+                abs_card_path = self._get_absolute_path(card_path)
+                if not os.path.exists(abs_card_path):
+                    print(f"卡牌文件不存在: {card_path}")
+                    return False
+
+                with open(abs_card_path, 'r', encoding='utf-8') as f:
+                    card_json = json.load(f)
+
+                dpi = int(export_params.get('dpi', 300) or 300)
+                version = card_json.get('version', '')
+                if version == '2.0' and self._has_custom_back(card_json):
+                    front_bytes = export_card_side_to_psd_bytes(self, card_json, is_back=False, dpi=dpi)
+                    front_filepath = os.path.join(export_dir, f"{export_filename}_a.psd")
+                    os.makedirs(os.path.dirname(front_filepath), exist_ok=True)
+                    with open(front_filepath, 'wb') as f:
+                        f.write(front_bytes)
+                    print(f"正面分层 PSD 已导出到: {front_filepath}")
+
+                    back_json_data = self._prepare_back_json_data(card_json)
+                    if back_json_data:
+                        back_bytes = export_card_side_to_psd_bytes(self, back_json_data, is_back=True, dpi=dpi)
+                        back_filepath = os.path.join(export_dir, f"{export_filename}_b.psd")
+                        os.makedirs(os.path.dirname(back_filepath), exist_ok=True)
+                        with open(back_filepath, 'wb') as f:
+                            f.write(back_bytes)
+                        print(f"背面分层 PSD 已导出到: {back_filepath}")
+                else:
+                    front_bytes = export_card_side_to_psd_bytes(self, card_json, is_back=False, dpi=dpi)
+                    export_filepath = os.path.join(export_dir, f"{export_filename}.psd")
+                    os.makedirs(os.path.dirname(export_filepath), exist_ok=True)
+                    with open(export_filepath, 'wb') as f:
+                        f.write(front_bytes)
+                    print(f"分层 PSD 已导出到: {export_filepath}")
+
+                return True
 
             from ExportHelper import ExportHelper
             # 直接基于传入参数构造导出助手（保持与前端同步参数）
             export_helper = ExportHelper(export_params, self)
             self._export_helper = export_helper
 
-            # 导出卡牌（自动判断单面或双面）
-            result = export_helper.export_card_auto(card_path)
+            # 导出卡牌（自动判断单面或双面，默认卡背仅导出正面）
+            result = export_helper.export_card_auto(card_path, skip_default_back=True)
             if result is None:
                 print("导出卡牌失败")
                 return False

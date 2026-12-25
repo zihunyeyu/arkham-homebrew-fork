@@ -14,6 +14,7 @@ export * from './image-host-service'; // 图床服务
 export * from './content-package-service'; // 内容包服务
 export * from './arkhamdb-service'; // ArkhamDB导入服务
 export * from './language-config-service'; // 多语言配置服务
+export * from './standard-push-service'; // 标准化导出与通用多目标推送服务
 
 // 默认导出所有服务
 export { default as DirectoryService } from './directory-service';

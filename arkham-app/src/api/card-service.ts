@@ -95,7 +95,7 @@ export class CardService {
             cardFilename?: string;
             cardLanguage?: string;
             parentPath?: string;
-            format?: 'PNG' | 'JPG';
+            format?: 'PNG' | 'JPG' | 'PSD';
             quality?: number;
             rotateLandscape?: boolean;
             watermark?: SaveCardEnhancedRequest['watermark'];

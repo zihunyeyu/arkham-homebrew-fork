@@ -23,6 +23,7 @@ from bin.logger import logger_manager
 from bin.workspace_manager import WorkspaceManager, ScanProgressTracker
 from bin.tts_script_generator import TtsScriptGenerator
 from bin.image_uploader import create_uploader
+from bin import standard_export
 from ResourceManager import get_resource_path, load_filename_mapping
 
 mimetypes.init()
@@ -1156,6 +1157,9 @@ def _resolve_pack_card(data):
     manager = _layout_manager(data)
     filename = data.get('card_filename')
     if filename not in manager.entries:
+        if data.get('json_data'):
+            logger_manager.info(f"卡牌 {filename} 尚未写入内容包文件 {data.get('package_path')}，使用传入卡面数据直接渲染")
+            return localized_card(data['json_data'], language, force=True)
         raise ValueError('卡牌不属于指定的内容包')
     return manager.resolve_card(filename, data['json_data'], language)
 
@@ -1217,6 +1221,7 @@ def generate_card():
     version = json_data.get('version', '')
 
     card = None
+    back_card = None
     card_image = None
     back_image = None
 
@@ -1300,6 +1305,13 @@ def generate_card():
         "image": f"data:image/jpeg;base64,{img_str}",
         "box_position": card.get_upgrade_card_box_position() if card else []
     }
+    if not thumbnail and card is not None:
+        from bin.text_layout_override import extract_text_layout
+        from bin.vector_preview import build_vector_preview
+        response_data["text_layout"] = extract_text_layout(card, json_data)
+        vp = build_vector_preview(current_workspace, card, json_data)
+        if vp is not None:
+            response_data["vector_preview"] = vp
 
     # 如果有背面图片，也转换为base64并添加到响应中
     if back_image is not None:
@@ -1308,12 +1320,52 @@ def generate_card():
         back_image.save(back_buffer, format='JPEG', quality=95)
         back_str = base64.b64encode(back_buffer.getvalue()).decode()
         response_data["back_image"] = f"data:image/jpeg;base64,{back_str}"
+        if not thumbnail and back_card is not None:
+            from bin.text_layout_override import extract_text_layout
+            from bin.vector_preview import build_vector_preview
+            back_json = current_workspace._prepare_back_json_data(json_data) or (json_data.get("back") or {})
+            response_data["back_text_layout"] = extract_text_layout(back_card, back_json)
+            bvp = build_vector_preview(current_workspace, back_card, back_json)
+            if bvp is not None:
+                response_data["back_vector_preview"] = bvp
 
     logger_manager.info(f"卡图生成成功: {card_name}")
     return jsonify(create_response(
         msg="生成卡图成功",
         data=response_data
     ))
+
+
+@app.route('/api/font-file/<path:filename>', methods=['GET'])
+def serve_font_file(filename):
+    """安全提供项目与工作区字体文件，供网页端原生 SVG 矢量文字预览加载 @font-face。"""
+    from flask import send_file
+    safe_name = os.path.basename(filename)
+    if not safe_name or safe_name != filename or '/' in filename or '\\' in filename:
+        return jsonify(create_response(code=4004, msg="非法字体文件名")), 400
+    ext = os.path.splitext(safe_name)[1].lower()
+    if ext not in ('.ttf', '.otf', '.woff', '.woff2'):
+        return jsonify(create_response(code=4004, msg="不支持的字体格式")), 400
+
+    search_dirs = []
+    if current_workspace and getattr(current_workspace, 'workspace_path', None):
+        search_dirs.append(os.path.join(current_workspace.workspace_path, 'fonts'))
+    search_dirs.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fonts'))
+
+    mime_map = {
+        '.ttf': 'font/ttf',
+        '.otf': 'font/otf',
+        '.woff': 'font/woff',
+        '.woff2': 'font/woff2',
+    }
+    for folder in search_dirs:
+        candidate = os.path.join(folder, safe_name)
+        if os.path.isfile(candidate):
+            resp = send_file(candidate, mimetype=mime_map.get(ext, 'application/octet-stream'))
+            resp.headers['Cache-Control'] = 'public, max-age=86400'
+            return resp
+
+    return jsonify(create_response(code=4004, msg="字体文件不存在")), 404
 
 
 @app.route('/api/watermark-preview', methods=['POST'])
@@ -1361,10 +1413,10 @@ def save_card():
     logger_manager.info(f"保存卡图: {filename}, 格式: {export_format}, 质量: {quality}")
 
     # 验证格式参数
-    if export_format not in ['PNG', 'JPG']:
+    if export_format not in ['PNG', 'JPG', 'PSD']:
         return jsonify(create_response(
             code=4007,
-            msg="导出格式只支持PNG和JPG"
+            msg="导出格式只支持PNG、JPG和PSD"
         )), 400
 
     # 验证质量参数
@@ -2965,6 +3017,119 @@ def export_card():
             code=12002,
             msg="卡牌导出失败"
         )), 500
+
+
+# ================= 标准化导出与通用多目标推送接口 =================
+
+@app.route('/api/standard-export/inspect', methods=['POST'])
+@handle_api_error
+def standard_export_inspect():
+    """检查单卡、多选列表或内容包的标准化导出信息及关联专属卡。"""
+    error_response = check_workspace()
+    if error_response:
+        return error_response
+
+    data = request.get_json() or {}
+    result = standard_export.inspect_standard_selection(
+        current_workspace,
+        card_paths=data.get('card_paths'),
+        package_path=data.get('package_path'),
+        card_data=data.get('card_data'),
+    )
+    return jsonify(create_response(msg="ok", data=result))
+
+
+@app.route('/api/standard-export/render-card', methods=['POST'])
+@handle_api_error
+def standard_export_render_card():
+    """串行渲染单卡高清卡图并输出标准化 ArkhamDB / arkham.build JSON。"""
+    error_response = check_workspace()
+    if error_response:
+        return error_response
+
+    data = request.get_json() or {}
+    card_path = data.get('card_path') or ''
+    card_data = data.get('card_data')
+    if not card_path and not card_data:
+        return jsonify(create_response(
+            code=12101,
+            msg="请提供 card_path 或 card_data"
+        )), 400
+
+    result = standard_export.render_standard_card(
+        current_workspace,
+        card_path=card_path,
+        card_data=card_data,
+        package_path=data.get('package_path'),
+        image_format=data.get('image_format', 'webp'),
+        quality=int(data.get('quality', 92)),
+        position=int(data.get('position', 1)),
+        pack_code_override=data.get('pack_code'),
+    )
+    return jsonify(create_response(msg="ok", data=result))
+
+
+@app.route('/api/standard-push/ping', methods=['POST'])
+@handle_api_error
+def standard_push_ping():
+    """通用健康检查中转（避免浏览器跨域限制，不绑定任何特定下游）。"""
+    data = request.get_json() or {}
+    url = data.get('url') or ''
+    try:
+        result = standard_export.relay_ping(
+            url=url,
+            headers=data.get('headers') or {},
+            timeout=int(data.get('timeout', 10)),
+        )
+        return jsonify(create_response(msg="ok", data=result))
+    except ValueError as exc:
+        return jsonify(create_response(code=12102, msg=str(exc))), 400
+
+
+@app.route('/api/standard-push/relay', methods=['POST'])
+@handle_api_error
+def standard_push_relay():
+    """通用 HTTP 推送中转（支持 json-envelope 与 multipart-form，不感知下游业务）。"""
+    data = request.get_json() or {}
+    try:
+        result = standard_export.relay_push(
+            url=data.get('url') or '',
+            headers=data.get('headers') or {},
+            payload_mode=data.get('payload_mode', 'json-envelope'),
+            envelope=data.get('envelope'),
+            filenames=data.get('filenames'),
+            timeout=int(data.get('timeout', 60)),
+        )
+        return jsonify(create_response(msg="ok", data=result))
+    except ValueError as exc:
+        return jsonify(create_response(code=12103, msg=str(exc))), 400
+
+
+@app.route('/api/standard-push/profiles', methods=['GET'])
+@handle_api_error
+def get_standard_push_profiles():
+    """读取本地通用推送目标配置（存储在配置目录 push_profiles.json）。"""
+    store = standard_export.load_push_profiles_store(config_dir_manager.get_global_config_dir())
+    return jsonify(create_response(msg="ok", data=store))
+
+
+@app.route('/api/standard-push/profiles', methods=['PUT'])
+@handle_api_error
+def save_standard_push_profiles():
+    """保存本地通用推送目标配置到配置目录 push_profiles.json。"""
+    data = request.get_json() or {}
+    profiles = data.get('profiles')
+    if not isinstance(profiles, list):
+        return jsonify(create_response(code=12104, msg="profiles 必须是数组")), 400
+    try:
+        store = standard_export.save_push_profiles_store(
+            config_dir_manager.get_global_config_dir(),
+            profiles=profiles,
+            active_profile_id=data.get('active_profile_id'),
+        )
+        return jsonify(create_response(msg="ok", data=store))
+    except ValueError as exc:
+        return jsonify(create_response(code=12105, msg=str(exc))), 400
 
 
 # ================= 图床上传相关接口 =================

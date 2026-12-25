@@ -150,6 +150,10 @@
             <n-button v-if="!templateDraft" @click="openExport" :loading="exporting" :disabled="!hasValidCardData">
                 {{ $t('cardEditor.panel.exportImage') }}
             </n-button>
+            <n-button v-if="!templateDraft" @click="openStandardExport('export')" :disabled="!hasValidCardData">
+                <template #icon><n-icon :component="StandardExportIcon" /></template>
+                {{ uiText('标准导出 / 推送', 'Export / Push') }}
+            </n-button>
             <n-popover trigger="click" placement="top-end">
                 <template #trigger>
                     <n-button :title="$t('workspaceMain.editor.more')" :aria-label="$t('workspaceMain.editor.more')">•••</n-button>
@@ -169,6 +173,15 @@
             </n-popover>
         </div>
 
+        <StandardExportPushModal
+            v-model:show="standardExportOpen"
+            mode="single"
+            :initial-tab="standardExportTab"
+            :card-paths="selectedFile?.path ? [String(selectedFile.path)] : []"
+            :single-card-data="currentCardData"
+            :package-path="activePackagePath || null"
+        />
+
         <n-modal v-model:show="exportDialog" :mask-closable="!exporting" :close-on-esc="!exporting">
             <n-card style="width:min(590px,95vw);max-height:94vh;overflow:auto" role="dialog" aria-modal="true"
                 :title="$t('cardEditor.panel.exportImage')" size="small">
@@ -177,7 +190,10 @@
                 <template #footer>
                     <n-space justify="end">
                         <n-button :disabled="exporting" @click="exportDialog=false">{{ $t('cardEditor.panel.cancel') }}</n-button>
-                        <n-button type="primary" @click="exportCard" :loading="exporting" :disabled="!markReady">
+                        <n-button secondary @click="exportCard('PSD')" :loading="exporting" :disabled="!markReady">
+                            {{ $t('cardEditor.panel.exportImage') }} · PSD
+                        </n-button>
+                        <n-button type="primary" @click="exportCard('PNG')" :loading="exporting" :disabled="!markReady">
                             {{ $t('cardEditor.panel.exportImage') }} · PNG
                         </n-button>
                     </n-space>
@@ -297,6 +313,8 @@ import { cardTypeConfigs as cardTypeConfigsZh, cardTypeOptions as cardTypeOption
 import { cardTypeConfigs as cardTypeConfigsEn, cardTypeOptions as cardTypeOptionsEn, cardBackConfigs as cardBackConfigsEn, getDefaultBackType as getDefaultBackTypeEn } from '@/config/cardTypeConfigsEn';
 
 import { WorkspaceService, CardService, ConfigService, LanguageConfigService, TtsScriptService, ContentPackageService } from '@/api';
+import StandardExportPushModal from './StandardExportPushModal.vue';
+import { StandardExportIcon } from './icons/StandardExportIcons';
 import type { CardData, CardTranslations } from '@/api/types';
 import TtsScriptEditor from './TtsScriptEditor.vue';
 import CardTagsEditor from './CardTagsEditor.vue';
@@ -325,6 +343,10 @@ const emit = defineEmits<{
     'create-card': [kind: 'card' | 'template' | 'import'];
     'toggle-file-tree': [];
     'update-preview-image': [image: string | { front: string; back?: string }];
+    'update-preview-layout': [layout: { front?: any; back?: any }];
+    'update-preview-vector': [vector: { front?: any; back?: any }];
+    'update-layout-overrides': [overrides: { front?: any[]; back?: any[] }];
+    'update-layout-rendering': [rendering: boolean];
     'update-preview-side': [side: 'front' | 'back'];
     'update-preview-loading': [loading: boolean];
     'refresh-file-tree': [];
@@ -637,6 +659,12 @@ const saving = ref(false);
 const generating = ref(false);
 const exporting = ref(false);
 const exportDialog = ref(false);
+const standardExportOpen = ref(false);
+const standardExportTab = ref<'export' | 'push'>('export');
+function openStandardExport(tab: 'export' | 'push' = 'export') {
+    standardExportTab.value = tab;
+    standardExportOpen.value = true;
+}
 const markReady = ref(false);
 const exportMark = ref<WatermarkOptions | undefined>({kind:'ffg',opacity:28});
 const exportPreview = ref<{ image: string; back_image?: string }>();
@@ -1160,11 +1188,24 @@ const autoGeneratePreview = async (endLoadingAnimation = false) => {
     }
     const id = ++previewId;
     try {
-        const card = await CardService.generateCard(currentCardData as CardData, false, { ...packageContext.value, card_language: renderLanguage.value });
+        const plainCardData = JSON.parse(JSON.stringify(currentCardData)) as CardData;
+        const card = await CardService.generateCard(plainCardData, false, { ...packageContext.value, card_language: renderLanguage.value });
         if (id !== previewId || !card?.image) return false;
         if (exportDialog.value) exportPreview.value = card;
         emit('update-preview-image', card.back_image
             ? { front: card.image, back: card.back_image } : card.image);
+        emit('update-preview-layout', {
+            front: card.text_layout,
+            back: card.back_text_layout
+        });
+        emit('update-preview-vector', {
+            front: card.vector_preview,
+            back: card.back_vector_preview
+        });
+        emit('update-layout-overrides', {
+            front: Array.isArray((currentCardData as any).layout_overrides) ? (currentCardData as any).layout_overrides : [],
+            back: Array.isArray((currentCardData as any).back?.layout_overrides) ? (currentCardData as any).back.layout_overrides : []
+        });
         return true;
     } catch {
         return false;
@@ -1441,7 +1482,7 @@ const previewCard = async () => {
 };
 
 // 导出图片
-const exportCard = async () => {
+const exportCard = async (exportFormat: 'PNG' | 'PSD' = 'PNG') => {
     if (!hasValidCardData.value) {
         message.warning(t('cardEditor.panel.pleaseEnterCardNameAndType'));
         return;
@@ -1471,7 +1512,7 @@ const exportCard = async () => {
             cardLanguage: renderLanguage.value,
             packagePath: activePackagePath.value, cardFilename: currentCardKey.value,
             parentPath,
-            format: 'PNG', // 可以改为 'JPG' 如果需要
+            format: exportFormat,
             quality: 95    // 仅对JPG格式有效
         });
 
@@ -1754,9 +1795,71 @@ const saveAllUnsaved = async (unsavedPaths: string[], cacheMap: Map<string, any>
     }
 };
 
+let layoutPreviewTimer: number | null = null;
+let layoutPreviewInFlight = false;
+let layoutPreviewPending = false;
+
+const flushLayoutPreview = async () => {
+    if (layoutPreviewInFlight) {
+        layoutPreviewPending = true;
+        return;
+    }
+    layoutPreviewInFlight = true;
+    emit('update-layout-rendering', true);
+    try {
+        do {
+            layoutPreviewPending = false;
+            await autoGeneratePreview();
+        } while (layoutPreviewPending);
+    } finally {
+        layoutPreviewInFlight = false;
+        emit('update-layout-rendering', false);
+    }
+};
+
+const scheduleLayoutPreview = () => {
+    if (layoutPreviewTimer !== null) {
+        clearTimeout(layoutPreviewTimer);
+    }
+    emit('update-layout-rendering', true);
+    layoutPreviewTimer = window.setTimeout(() => {
+        layoutPreviewTimer = null;
+        void flushLayoutPreview();
+    }, 120);
+};
+
+const setLayoutOverrides = (side: 'front' | 'back', overrides: any[]) => {
+    const clean = Array.isArray(overrides) ? overrides : [];
+    if (side === 'back') {
+        if (!currentCardData.back || typeof currentCardData.back !== 'object') {
+            currentCardData.back = {};
+        }
+        if (clean.length) {
+            (currentCardData.back as any).layout_overrides = clean;
+        } else {
+            delete (currentCardData.back as any).layout_overrides;
+        }
+    } else {
+        if (clean.length) {
+            (currentCardData as any).layout_overrides = clean;
+        } else {
+            delete (currentCardData as any).layout_overrides;
+        }
+    }
+    // 同步快照并取消通用 500ms 防抖，避免重复发两次请求
+    lastDataSnapshot.value = JSON.stringify(currentCardData);
+    clearDebounceTimer();
+    emit('update-layout-overrides', {
+        front: Array.isArray((currentCardData as any).layout_overrides) ? (currentCardData as any).layout_overrides : [],
+        back: Array.isArray((currentCardData as any).back?.layout_overrides) ? (currentCardData as any).back.layout_overrides : []
+    });
+    scheduleLayoutPreview();
+};
+
 // 导出方法供父组件调用
 defineExpose({
     setSideFromExternal, canFlip,
+    setLayoutOverrides,
     saveCard, hasUnsavedChanges, saving, loadFailed,
     saveAllUnsaved,
     loadCardData // 暴露loadCardData方法供父组件调用

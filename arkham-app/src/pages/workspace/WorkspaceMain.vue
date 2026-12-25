@@ -1,5 +1,5 @@
 <template>
-  <div class="workspace-main-container" ref="workArea" :class="{ rows: previewVisible && layout.rows }">
+  <div class="workspace-main-container" ref="workArea" :class="{ rows: previewVisible && layout.rows, 'layout-form-collapsed': previewVisible && layoutEditActive && formCollapsedInLayout }">
     <Teleport defer to="#workspace-file-dock">
       <FileTreePanel
         v-if="shouldShowFileTree"
@@ -17,8 +17,8 @@
 
     <ImagePreviewPanel
       v-if="previewVisible"
-      :width="layout.rows ? '100%' : layout.size"
-      :style="layout.rows ? { height: layout.size + 'px' } : undefined"
+      :width="layout.rows ? '100%' : (layoutEditActive && formCollapsedInLayout ? '100%' : layout.size)"
+      :style="layout.rows ? { height: (layoutEditActive && formCollapsedInLayout ? 'calc(100% - 54px)' : layout.size + 'px') } : undefined"
       :rows="layout.rows"
       :can-split="layout.canSplit"
       :can-flip="formEditPanelRef?.canFlip"
@@ -26,15 +26,23 @@
       :current-image="currentImage"
       :image-key="typeof selectedFile?.path === 'string' ? selectedFile.path : null"
       :current-side="currentPreviewSide"
+      :text-layout="currentTextLayout"
+      :vector-preview="currentVectorPreview"
+      :layout-overrides="currentLayoutOverrides"
+      :is-layout-rendering="layoutRendering"
+      :form-collapsed="formCollapsedInLayout"
       :is-mobile="isMobile"
       :is-loading="imagePreviewLoading"
       @toggle="toggleImagePreview"
       @update-side="updatePreviewSideFromImage"
+      @update-layout-overrides="handleUpdateLayoutOverrides"
+      @layout-mode-change="handleLayoutModeChange"
+      @toggle-form-collapse="formCollapsedInLayout = !formCollapsedInLayout"
       ref="imagePreviewRef"
       docked
       @expand="showPreview"
     />
-    <ResizeSplitter v-if="previewVisible" :horizontal="layout.rows"
+    <ResizeSplitter v-if="previewVisible && !(layoutEditActive && formCollapsedInLayout)" :horizontal="layout.rows"
         :size="layout.size" :min="layout.min" :max="layout.max"
         :title="t(layout.rows ? 'workspaceMain.imagePreview.adjustHeight' : 'workspaceMain.imagePreview.adjustWidth')"
         @resize="resizePreview" @reset="resizePreview(0)" />
@@ -52,6 +60,10 @@
       @toggle-file-tree="toggleFileTree"
       @create-card="createCard"
       @update-preview-image="updatePreviewImage"
+      @update-preview-layout="updatePreviewLayout"
+      @update-preview-vector="updatePreviewVector"
+      @update-layout-overrides="syncLayoutOverridesFromEditor"
+      @update-layout-rendering="layoutRendering = $event"
       @update-preview-side="updatePreviewSide"
       @update-preview-loading="updatePreviewLoading"
       @refresh-file-tree="refreshFileTree"
@@ -99,9 +111,13 @@
           :current-image="currentImage"
           :image-key="typeof selectedFile?.path === 'string' ? selectedFile.path : null"
           :current-side="currentPreviewSide"
+          :text-layout="currentTextLayout"
+          :vector-preview="currentVectorPreview"
+          :layout-overrides="currentLayoutOverrides"
           :is-mobile="!shouldShowImagePreview"
           :is-loading="imagePreviewLoading"
           @update-side="updatePreviewSideFromImage"
+          @update-layout-overrides="handleUpdateLayoutOverrides"
           @toggle="closePreviewDialog"
           ref="mobileImagePreviewRef"
         />
@@ -127,6 +143,7 @@ import { ref, nextTick, onMounted, onUnmounted, computed, watch, defineAsyncComp
 import { useMessage } from 'naive-ui';
 import { useI18n } from 'vue-i18n';
 import type { TreeOption } from 'naive-ui';
+import type { CardTextLayout, CardVectorPreview, TextLayoutOverride } from '@/api/types';
 import TemplateGallery from '@/components/TemplateGallery.vue';
 import type { TemplateCard } from '@/config/cardTemplates';
 import FileTreePanel from '@/components/FileTreePanel.vue';
@@ -224,6 +241,17 @@ watch(selectedFile, (f) => {
 type PreviewImage = string | { front: string; back?: string };
 const currentImage = ref<PreviewImage>('');
 const currentPreviewSide = ref<'front' | 'back'>('front');
+const currentTextLayout = ref<{ front?: CardTextLayout; back?: CardTextLayout }>({});
+const currentVectorPreview = ref<{ front?: CardVectorPreview; back?: CardVectorPreview }>({});
+const currentLayoutOverrides = ref<{ front?: TextLayoutOverride[]; back?: TextLayoutOverride[] }>({});
+const layoutEditActive = ref(false);
+const formCollapsedInLayout = ref(true);
+const layoutRendering = ref(false);
+
+const handleLayoutModeChange = (active: boolean) => {
+  layoutEditActive.value = active;
+  if (active) formCollapsedInLayout.value = true;
+};
 
 // 图片预览加载状态
 const imagePreviewLoading = ref(false);
@@ -479,6 +507,23 @@ const updatePreviewImage = (image: PreviewImage) => {
   currentImage.value = image;
 };
 
+const updatePreviewLayout = (layout: { front?: CardTextLayout; back?: CardTextLayout }) => {
+  currentTextLayout.value = layout || {};
+};
+
+const updatePreviewVector = (vector: { front?: CardVectorPreview; back?: CardVectorPreview }) => {
+  currentVectorPreview.value = vector || {};
+};
+
+const syncLayoutOverridesFromEditor = (overrides: { front?: TextLayoutOverride[]; back?: TextLayoutOverride[] }) => {
+  currentLayoutOverrides.value = overrides || {};
+};
+
+const handleUpdateLayoutOverrides = (side: 'front' | 'back', overrides: TextLayoutOverride[]) => {
+  currentLayoutOverrides.value = { ...currentLayoutOverrides.value, [side]: overrides };
+  formEditPanelRef.value?.setLayoutOverrides?.(side, overrides);
+};
+
 // 处理图片预览加载状态更新
 const updatePreviewLoading = (loading: boolean) => {
   imagePreviewLoading.value = loading;
@@ -615,6 +660,20 @@ onUnmounted(() => {
 .rows :deep(.form-wrapper) { padding-bottom: 6px; }
 .rows :deep(.form-actions) { padding-block: 6px; }
 .rows :deep(.layout-action) { margin-bottom: 6px; }
+
+.layout-form-collapsed.rows :deep(.form-pane) {
+  height: 54px;
+  min-height: 54px;
+  flex: none;
+  overflow: hidden;
+}
+.layout-form-collapsed.rows :deep(.form-pane .pane-header),
+.layout-form-collapsed.rows :deep(.form-pane .form-content) {
+  display: none;
+}
+.layout-form-collapsed:not(.rows) :deep(.form-pane) {
+  display: none;
+}
 
 .mobile-modal-content {
   width: calc(100vw - 24px);
