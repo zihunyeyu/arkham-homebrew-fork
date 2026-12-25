@@ -1003,6 +1003,7 @@ def get_file_info():
 
 
 @app.route('/api/ai/settings', methods=['GET', 'PUT'])
+@app.route('/api/ai/detect', methods=['POST'])
 @app.route('/api/ai/test', methods=['POST'])
 @app.route('/api/ai/translate', methods=['POST'])
 def workspace_ai():
@@ -1020,7 +1021,7 @@ def workspace_ai():
             if not request.is_json or not 0 < (request.content_length or 0) <= 131072:
                 raise ValueError('请选择少量文字后重试')
             data = request.get_json(silent=True)
-            handler = {'settings':client.save, 'test':client.test, 'translate':client.translate}
+            handler = {'settings':client.save, 'detect':client.detect, 'test':client.test, 'translate':client.translate}
             result = handler[request.path.split('/')[-1]](data)
         response = jsonify(create_response(data=result))
     except ValueError as exc:

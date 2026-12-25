@@ -26,6 +26,7 @@
           <label>
             <span class="row">
               {{ tr('服务根地址', 'Base URL') }}
+              <n-tag v-if="vendorLabel" size="tiny" type="info" :bordered="false">{{ vendorLabel }}</n-tag>
               <template v-if="model.provider === 'local'">
                 <n-button v-for="preset in presets" :key="preset.name" text type="primary" size="tiny"
                   :disabled="busy" @click.prevent="setUrl(preset.url)">{{ preset.name }}</n-button>
@@ -35,13 +36,23 @@
               :input-props="{ spellcheck: false, autocomplete: 'off' }" @update:value="setUrl" />
           </label>
           <label>
-            <span>{{ tr('模型 ID', 'Model ID') }}</span>
-            <n-input v-model:value="model.model" :disabled="busy"
+            <span class="row">
+              {{ tr('模型 ID', 'Model ID') }}
+              <small v-if="detectedModels.length" class="model-count">({{ detectedModels.length }})</small>
+              <n-button text type="primary" size="tiny" class="detect-inline" :loading="detecting"
+                :disabled="busy || !model.baseUrl.trim()" @click.prevent="detect">
+                {{ tr('自动检测', 'Auto-detect') }}
+              </n-button>
+            </span>
+            <n-select v-if="detectedModels.length" v-model:value="model.model" :disabled="busy"
+              :options="modelOptions" filterable tag clearable
+              :placeholder="tr('选择或输入模型 ID', 'Select or enter model ID')" @update:value="resetNotice" />
+            <n-input v-else v-model:value="model.model" :disabled="busy"
               :input-props="{ spellcheck: false, autocomplete: 'off' }"
               :placeholder="tr('服务中的精确模型名', 'Exact model name')" @update:value="resetNotice" />
           </label>
         </div>
-        <small>{{ tr('填写到 /v1 或服务商指定的前缀，系统自动附加 /chat/completions。', 'Include /v1 or your provider’s prefix. The app appends /chat/completions.') }}</small>
+        <small>{{ tr('支持直接粘贴完整 API 地址，点击「自动检测」将自动识别本地/云端服务商并拉取可用模型列表。', 'Paste any API URL and click Auto-detect to identify the provider and fetch available models.') }}</small>
         <label>
           <span class="row">
             API Key {{ model.provider === 'local' ? tr('（可选）', '(optional)') : '' }}
@@ -79,6 +90,9 @@
       <small v-if="model.provider !== 'off'">{{ tr('保存后可测试连接。测试只查询 /models，不提交卡牌文字。', 'Save before testing. The test only requests /models and sends no card text.') }}</small>
       <n-alert v-if="notice" :type="notice.type" :show-icon="false" role="status">{{ notice.text }}</n-alert>
       <footer class="row">
+        <n-button v-if="model.provider !== 'off'" :loading="detecting" :disabled="busy || !model.baseUrl.trim()" @click="detect">
+          {{ tr('检测服务商与模型', 'Detect provider & models') }}
+        </n-button>
         <n-button v-if="model.provider !== 'off'" :loading="testing" :disabled="busy || dirty" @click="test">
           {{ tr('测试连接', 'Test connection') }}
         </n-button>
@@ -97,7 +111,7 @@
 <script setup lang="ts">
 import { uiText } from '@/locales';
 import { computed, onMounted, ref, watch } from 'vue';
-import { getAISettings, saveAISettings, testAISettings, type AISettings } from '@/api/ai';
+import { detectAISettings, getAISettings, saveAISettings, testAISettings, type AISettings } from '@/api/ai';
 
 type Provider = AISettings['provider'];
 const emit = defineEmits<{ saved: [settings: AISettings]; busy: [value: boolean] }>();
@@ -120,7 +134,53 @@ const notice = ref<{type: 'success' | 'error'; text: string}>();
 const loading = ref(true);
 const saving = ref(false);
 const testing = ref(false);
-const busy = computed(() => loading.value || saving.value || testing.value);
+const detecting = ref(false);
+const detectedVendor = ref('');
+const detectedModels = ref<string[]>([]);
+const busy = computed(() => loading.value || saving.value || testing.value || detecting.value);
+const modelOptions = computed(() => detectedModels.value.map(id => ({ label: id, value: id })));
+const vendorLabel = computed(() => {
+  if (detectedVendor.value) return detectedVendor.value;
+  const raw = model.value?.baseUrl.trim();
+  if (!raw) return '';
+  try {
+    const normalized = raw.includes('://') ? raw : `https://${raw}`;
+    const u = new URL(normalized);
+    const host = u.hostname.toLowerCase();
+    if (['localhost', '127.0.0.1', '[::1]'].includes(host)) {
+      if (u.port === '11434') return 'Ollama';
+      if (u.port === '1234') return 'LM Studio';
+      return tr('本地服务', 'Local');
+    }
+    const rules: [string, string][] = [
+      ['api.openai.com', 'OpenAI'],
+      ['deepseek.com', 'DeepSeek'],
+      ['generativelanguage.googleapis.com', 'Google Gemini'],
+      ['api.anthropic.com', 'Anthropic'],
+      ['openrouter.ai', 'OpenRouter'],
+      ['siliconflow.cn', '硅基流动'],
+      ['siliconflow.com', '硅基流动'],
+      ['dashscope.aliyuncs.com', '通义千问'],
+      ['volces.com', '火山引擎'],
+      ['moonshot.cn', 'Moonshot'],
+      ['moonshot.ai', 'Moonshot'],
+      ['bigmodel.cn', '智谱 AI'],
+      ['minimax.chat', 'MiniMax'],
+      ['minimaxi.com', 'MiniMax'],
+      ['api.x.ai', 'xAI'],
+      ['api.groq.com', 'Groq'],
+      ['api.together.xyz', 'Together AI'],
+      ['api.mistral.ai', 'Mistral AI'],
+      ['openai.azure.com', 'Azure OpenAI'],
+    ];
+    for (const [suffix, name] of rules) {
+      if (host === suffix || host.endsWith('.' + suffix)) return name;
+    }
+    return '';
+  } catch {
+    return '';
+  }
+});
 watch(busy, value => emit('busy', value), { immediate: true });
 const canReuse = computed(() => saved.value?.hasKey && model.value?.provider === saved.value.provider &&
   model.value.baseUrl.trim() === saved.value.baseUrl);
@@ -147,6 +207,8 @@ onMounted(load);
 function setUrl(url: string) {
   if (!model.value || model.value.baseUrl === url) return;
   model.value.baseUrl = url;
+  detectedVendor.value = '';
+  detectedModels.value = [];
   key.value = '';
   clearKey.value = false;
   resetNotice();
@@ -158,6 +220,8 @@ function switchProvider(provider: unknown) {
   model.value.provider = provider;
   model.value.baseUrl = previous ? saved.value.baseUrl : provider === 'local' ? defaultUrl(provider) : '';
   model.value.model = previous ? saved.value.model : '';
+  detectedVendor.value = '';
+  detectedModels.value = [];
   key.value = '';
   clearKey.value = provider === 'off' && saved.value.hasKey;
   resetNotice();
@@ -200,6 +264,41 @@ async function save() {
   } catch (error) { fail(error instanceof Error ? error.message : tr('保存失败', 'Save failed')); }
   finally { saving.value = false; }
 }
+async function detect() {
+  if (!model.value || !saved.value || busy.value) return;
+  const rawUrl = model.value.baseUrl.trim();
+  if (!rawUrl) return fail(tr('请先填写服务根地址。', 'Enter the API base URL first.'));
+  detecting.value = true;
+  resetNotice();
+  try {
+    const result = await detectAISettings({
+      revision: saved.value.revision,
+      baseUrl: rawUrl,
+      apiKey: key.value.trim() || undefined,
+      clearKey: clearKey.value,
+      model: model.value.model.trim() || undefined,
+    });
+    model.value.provider = result.provider;
+    model.value.baseUrl = result.baseUrl;
+    detectedVendor.value = result.vendor;
+    detectedModels.value = result.models;
+    if (result.recommendedModel && (!model.value.model.trim() || !result.models.includes(model.value.model.trim()))) {
+      model.value.model = result.recommendedModel;
+    }
+    const modeLabel = result.provider === 'cloud' ? tr('云端', 'Cloud') : tr('本地', 'Local');
+    notice.value = {
+      type: 'success',
+      text: tr('已识别服务商：{vendor}（{mode}），检测到 {count} 个可用模型。', 'Detected {vendor} ({mode}), {count} models available.')
+        .replace('{vendor}', result.vendor)
+        .replace('{mode}', modeLabel)
+        .replace('{count}', String(result.models.length)),
+    };
+  } catch (error) {
+    fail(error instanceof Error ? error.message : tr('自动检测失败', 'Auto-detect failed'));
+  } finally {
+    detecting.value = false;
+  }
+}
 async function test() {
   if (!saved.value || busy.value || dirty.value) return;
   testing.value = true;
@@ -234,6 +333,8 @@ summary { color: var(--blue); cursor: pointer; }
 .warning { color: var(--amber); }
 .prompt, .guide { margin-top: 10px; }
 .prompt p { margin-top: 4px; white-space: pre-wrap; }
+.detect-inline { margin-left: auto; }
+.model-count { font-weight: 400; }
 footer.row { justify-content: flex-end; padding-top: 4px; }
 @container (max-width: 490px) { .connection { grid-template-columns: 1fr; gap: 8px; } }
 </style>
