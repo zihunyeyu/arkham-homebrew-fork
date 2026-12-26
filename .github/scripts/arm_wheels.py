@@ -2,6 +2,8 @@
 import importlib.metadata
 from pathlib import Path
 import site
+import os
+import json
 import subprocess
 import sys
 import tempfile
@@ -31,17 +33,32 @@ def prepare():
             arches = slices(path)
             if arches and 'arm64' not in arches:
                 wanted.setdefault(f'{dist.name}=={dist.version}', []).append(path.relative_to(root))
+    manifest = Path(os.environ['RUNNER_TEMP']) / 'wheel-libraries.json'
+    libraries = {'omit': [], 'include': []}
+    manifest.write_text(json.dumps(libraries))
     if not wanted:
         return
     with tempfile.TemporaryDirectory() as temp:
         subprocess.run([sys.executable, '-m', 'pip', 'install', '--only-binary=:all:', '--no-deps',
                         '--platform', 'macosx_14_0_arm64', '--no-compile', '--target', temp,
                         *sorted(wanted)], check=True)
+        # Different wheel builds can link different versions of bundled libraries.
+        # Leave Intel-only dependencies available for importing modules on the host.
+        for arm in Path(temp).rglob('*.dylib'):
+            relative = arm.relative_to(temp)
+            native = root / relative
+            if not native.exists() and 'arm64' in slices(arm):
+                native.parent.mkdir(parents=True, exist_ok=True)
+                arm.replace(native)
+                libraries['include'].append(str(native))
         for name, records in wanted.items():
             print(name, len(records), flush=True)
             for relative in records:
                 arm = Path(temp) / relative
                 native = root / relative
+                if not arm.exists() and native.suffix == '.dylib':
+                    libraries['omit'].append(str(native))
+                    continue
                 if 'arm64' not in slices(arm):
                     raise RuntimeError(f'No matching Apple Silicon slice for {relative}')
                 new = native.with_name(native.name + '.universal')
@@ -50,6 +67,7 @@ def prepare():
                     raise RuntimeError(f'Not a universal file: {relative}')
                 new.chmod(native.stat().st_mode)
                 new.replace(native)
+        manifest.write_text(json.dumps(libraries))
 
 
 def check(app):
@@ -60,6 +78,21 @@ def check(app):
             continue
         if 'arm64' not in arches:
             raise RuntimeError(f'Intel-only code in ARM package: {path}')
+        deps = subprocess.check_output(['otool', '-arch', 'arm64', '-L', path], text=True)
+        for line in deps.splitlines()[1:]:
+            dep = line.strip().split(' (compatibility version')[0]
+            if not dep or dep.startswith(('/usr/lib/', '/System/Library/')):
+                continue
+            if dep.startswith('@rpath/'):
+                target = app / 'Contents/Frameworks' / dep[7:]
+            elif dep.startswith('@loader_path/'):
+                target = path.parent / dep[13:]
+            elif dep.startswith('@executable_path/'):
+                target = app / 'Contents/MacOS' / dep[17:]
+            else:
+                raise RuntimeError(f'External library: {path} -> {dep}')
+            if not target.is_file() or not target.resolve().is_relative_to(app.resolve()):
+                raise RuntimeError(f'Missing dependency: {path} -> {dep}')
         count += 1
     if count < 20:
         raise RuntimeError(f'Unexpected binary count: {count}')

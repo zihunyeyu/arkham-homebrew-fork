@@ -101,6 +101,22 @@ a = Analysis(
     noarchive=False,
 )
 
+# Host-only libraries needed for module discovery must not ship in an ARM bundle.
+if os.environ.get('CARD_MAKER_MAC_ARCH') == 'arm64' and os.environ.get('RUNNER_TEMP'):
+    import json
+    from pathlib import Path
+    manifest = Path(os.environ['RUNNER_TEMP']) / 'wheel-libraries.json'
+    if manifest.exists():
+        libs = json.loads(manifest.read_text())
+        drop = {dst for dst, src, kind in a.binaries if src in libs['omit']}
+        a.binaries = [(dst, src, kind) for dst, src, kind in a.binaries
+                      if dst not in drop and not (kind == 'SYMLINK' and src in drop)]
+        present = {dst for dst, src, kind in a.binaries}
+        for src in libs['include']:
+            if Path(src).name not in present:
+                a.binaries.append((Path(src).name, src, 'BINARY'))
+                present.add(Path(src).name)
+
 pyz = PYZ(a.pure)
 
 exe = EXE(
