@@ -17,7 +17,7 @@ a = Analysis(
         ('cardback', 'cardback'),
         ('templates', 'templates'),
     ],
-    hiddenimports=[],
+    hiddenimports=['PIL.AvifImagePlugin', 'PIL._avif'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

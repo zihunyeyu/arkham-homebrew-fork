@@ -18,6 +18,7 @@ a = Analysis(
         ('templates', 'templates'),
     ],
     hiddenimports=[
+        'PIL.AvifImagePlugin', 'PIL._avif',
         'qtpy', 'PyQt6.QtCore', 'PyQt6.QtGui', 'PyQt6.QtWidgets',
         'PyQt6.QtWebEngineCore', 'PyQt6.QtWebEngineWidgets', 'webview.platforms.qt',
     ],

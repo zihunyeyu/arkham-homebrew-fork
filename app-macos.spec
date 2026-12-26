@@ -13,6 +13,7 @@ cv2_submodules = collect_submodules('cv2')
 
 # 收集隐藏导入
 hidden_imports = [
+    'PIL.AvifImagePlugin', 'PIL._avif',
     # Flask 相关
     'flask',
     'flask.json',

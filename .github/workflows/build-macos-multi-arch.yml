@@ -2,6 +2,9 @@ name: Card Maker Studio Release
 on:
   push:
     branches: ['codex/release-card-maker-20261227']
+concurrency:
+  group: card-maker-studio-release
+  cancel-in-progress: true
 permissions:
   contents: read
 env:
@@ -9,6 +12,19 @@ env:
   PYTHONUTF8: '1'
   PIP_DISABLE_PIP_VERSION_CHECK: '1'
 jobs:
+  supersede:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Withdraw the original build without AVIF support
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          prior="repos/$GITHUB_REPOSITORY/actions/runs/51998099362"
+          if [[ "$(gh api "$prior" --jq '.head_sha')" = b2a04b63233469590846031d6e2199bf1a0a6d1d && "$(gh api "$prior" --jq '.status')" != completed ]]; then
+            gh api -X POST "$prior/cancel"
+          fi
   frontend:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -77,6 +93,7 @@ jobs:
         run: |
           export ARKHAM_CONFIG_DIR="$(python -c 'import tempfile;print(tempfile.mkdtemp())')"
           python -c "import server,webview; c=server.app.test_client(); assert c.get('/').status_code == 200; assert c.get('/api/recent-directories').json['data']['directories'] == []"
+          python -c "from PIL import Image;import io; f=io.BytesIO(); Image.new('RGB',(16,16)).save(f,'AVIF'); f.seek(0); assert Image.open(f).size==(16,16)"
           python -m PyInstaller --clean --noconfirm --log-level WARN ${{ matrix.spec }}
       - name: Zip Windows x64
         if: runner.os == 'Windows'
@@ -110,7 +127,7 @@ jobs:
           retention-days: 5
           if-no-files-found: error
   publish:
-    needs: desktop
+    needs: [supersede, desktop]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
