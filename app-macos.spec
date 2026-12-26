@@ -1,4 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
+import os
 import sys
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
@@ -115,7 +116,7 @@ exe = EXE(
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
-    target_arch=None,  # 改为 None，自动检测当前架构
+    target_arch=os.environ.get('CARD_MAKER_MAC_ARCH'),
     codesign_identity=None,
     entitlements_file='entitlements.plist',
 )

@@ -3,7 +3,7 @@ on:
   push:
     branches: ['codex/release-card-maker-20261227']
 concurrency:
-  group: card-maker-studio-release
+  group: card-maker-studio-release-arm-fallback
   cancel-in-progress: true
 permissions:
   contents: read
@@ -14,16 +14,11 @@ env:
   PIP_DISABLE_PIP_VERSION_CHECK: '1'
 jobs:
   desktop:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {os: macos-latest, target: arm64, spec: app-macos.spec, requirements: requirements-macos.txt}
-          - {os: macos-26-intel, target: x86_64, spec: app-macos.spec, requirements: requirements-macos.txt}
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-26-intel
     timeout-minutes: 45
     env:
-      TARGET: ${{ matrix.target }}
+      TARGET: arm64
+      CARD_MAKER_MAC_ARCH: arm64
     defaults:
       run:
         shell: bash
@@ -37,25 +32,46 @@ jobs:
           run-id: 51998622156
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: static
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Install desktop runtime
+      - name: Install PSF universal2 Python
+        run: |
+          pkg="$RUNNER_TEMP/python.pkg"
+          curl -fsSL --retry 3 -o "$pkg" https://www.python.org/ftp/python/3.11.9/python-3.11.9-macos11.pkg
+          echo "b6cfdee2571ca56ee895043ca1e7110fb78a878cee3eb0c21accb2de34d24b55  $pkg" | shasum -a 256 -c -
+          pkgutil --check-signature "$pkg" | grep -F "Python Software Foundation"
+          sudo installer -pkg "$pkg" -target /
+          py=/Library/Frameworks/Python.framework/Versions/3.11/bin/python3.11
+          lipo -archs "$py" | grep -w arm64
+          "$py" -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - name: Install matching x86 and ARM extension modules
         run: |
           mkdir artifacts
-          python -m pip install -r ${{ matrix.requirements }} pyinstaller==6.16.0
-          test "$(uname -m)" = "$TARGET"
+          python -m pip install -r requirements-macos.txt pyinstaller==6.16.0
+          python .github/scripts/arm_wheels.py 2>&1 | tee "$RUNNER_TEMP/wheels.log" || {
+            echo "::error::$(tail -1 "$RUNNER_TEMP/wheels.log")"
+            exit 1
+          }
       - name: Verify initial state and freeze application
         run: |
           export ARKHAM_CONFIG_DIR="$(python -c 'import tempfile;print(tempfile.mkdtemp())')"
           python -c "import server,webview; c=server.app.test_client(); assert c.get('/').status_code == 200; assert c.get('/api/recent-directories').json['data']['directories'] == []"
           python -c "from PIL import Image;import io; f=io.BytesIO(); Image.new('RGB',(16,16)).save(f,'AVIF'); f.seek(0); assert Image.open(f).size==(16,16)"
-          python -m PyInstaller --clean --noconfirm --log-level WARN ${{ matrix.spec }}
+          python -m PyInstaller --clean --noconfirm --log-level WARN app-macos.spec 2>&1 | tee "$RUNNER_TEMP/freeze.log" || {
+            echo "::error::$(tail -1 "$RUNNER_TEMP/freeze.log")"
+            exit 1
+          }
       - name: Verify native CPU
         run: |
           binary='dist/Arkham Card Maker.app/Contents/MacOS/Arkham Card Maker'
           file "$binary"
           lipo -archs "$binary" | grep -w "$TARGET"
+      - name: Verify every bundled Mach-O file
+        run: |
+          python .github/scripts/arm_wheels.py 'dist/Arkham Card Maker.app' 2>&1 | tee "$RUNNER_TEMP/arm.log" || {
+            echo "::error::$(tail -1 "$RUNNER_TEMP/arm.log")"
+            exit 1
+          }
+          codesign --verify --deep 'dist/Arkham Card Maker.app'
       - name: Inspect packaged resources and check for private files
         run: |
           python .github/scripts/clean_bundle.py 'dist/Arkham Card Maker.app' 2>&1 | tee "$RUNNER_TEMP/audit.log" || {
@@ -76,7 +92,7 @@ jobs:
         run: hdiutil verify "artifacts/Arkham-Card-Maker-$VERSION-macos-$TARGET.dmg"
       - uses: actions/upload-artifact@v4
         with:
-          name: native-${{ matrix.target }}
+          name: native-arm64
           path: artifacts/*
           compression-level: 0
           retention-days: 5
@@ -89,30 +105,59 @@ jobs:
       contents: write
       actions: read
     steps:
+      - name: Prefer the native build if it was assigned a runner
+        id: select
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for attempt in {1..35}; do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/52001373501" --jq '.conclusion // "pending"')
+            if [[ "$state" == success ]]; then
+              echo 'use_fallback=false' >> "$GITHUB_OUTPUT"
+              exit 0
+            elif [[ "$state" != pending ]]; then
+              echo 'use_fallback=true' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 20
+          done
+          exit 1
       - uses: actions/download-artifact@v4
+        if: steps.select.outputs.use_fallback == 'true'
         with:
           pattern: native-*
           merge-multiple: true
           path: release
       - uses: actions/download-artifact@v4
+        if: steps.select.outputs.use_fallback == 'true'
+        with:
+          name: native-x86_64
+          run-id: 52001373501
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: release
+      - uses: actions/download-artifact@v4
+        if: steps.select.outputs.use_fallback == 'true'
         with:
           name: native-win
           run-id: 51998622156
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: release
       - uses: actions/download-artifact@v4
+        if: steps.select.outputs.use_fallback == 'true'
         with:
           name: native-22.04
           run-id: 51998622156
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: release
       - uses: actions/download-artifact@v4
+        if: steps.select.outputs.use_fallback == 'true'
         with:
           name: native-24.04
           run-id: 51998622156
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: release
       - name: Verify seven files and publish the release
+        if: steps.select.outputs.use_fallback == 'true'
         working-directory: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -139,7 +184,7 @@ jobs:
           | Fedora | x86_64 选 rpm。 |
           | Ubuntu | 按 22.04 或 24.04 选择 tar.gz，解压后运行 Arkham Card Maker。 |
 
-          Windows 和 macOS 包没有发行商签名，macOS 包未公证。请使用 SHA256SUMS.txt 校验下载。可选本地模型和个人图源需另行配置。
+          Apple 芯片版使用 universal2 Python 和 ARM64 依赖交叉构建，已逐项检查架构，尚未在真机运行。Windows 和 macOS 包没有发行商签名，macOS 包未公证。请使用 SHA256SUMS.txt 校验下载。可选本地模型和个人图源需另行配置。
 
           Independent Card Maker Studio fork. Choose the package for your OS and CPU. Extract the entire Windows ZIP before launching. No publisher signing or notarization. Checksums are included.
           NOTES
