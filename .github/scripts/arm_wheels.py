@@ -70,17 +70,31 @@ def prepare():
         manifest.write_text(json.dumps(libraries))
 
 
+def dependencies(commands):
+    for entry in commands.split('Load command ')[1:]:
+        fields = [row.strip() for row in entry.splitlines()]
+        # LC_ID_DYLIB is the install name of the file itself, never an import.
+        if not any(row in {'cmd LC_LOAD_DYLIB', 'cmd LC_LOAD_WEAK_DYLIB',
+                           'cmd LC_REEXPORT_DYLIB', 'cmd LC_LOAD_UPWARD_DYLIB',
+                           'cmd LC_LAZY_LOAD_DYLIB'} for row in fields):
+            continue
+        row = next(field for field in fields if field.startswith('name '))
+        yield row[5:].rsplit(' (offset ', 1)[0]
+
+
 def check(app):
     count = 0
+    total_imports = 0
+    errors = set()
     for path in app.rglob('*'):
         arches = slices(path)
         if not arches:
             continue
         if 'arm64' not in arches:
             raise RuntimeError(f'Intel-only code in ARM package: {path}')
-        deps = subprocess.check_output(['otool', '-arch', 'arm64', '-L', path], text=True)
-        for line in deps.splitlines()[1:]:
-            dep = line.strip().split(' (compatibility version')[0]
+        deps = subprocess.check_output(['otool', '-arch', 'arm64', '-l', path], text=True)
+        for dep in dependencies(deps):
+            total_imports += 1
             if not dep or dep.startswith(('/usr/lib/', '/System/Library/')):
                 continue
             if dep.startswith('@rpath/'):
@@ -90,10 +104,15 @@ def check(app):
             elif dep.startswith('@executable_path/'):
                 target = app / 'Contents/MacOS' / dep[17:]
             else:
-                raise RuntimeError(f'External library: {path} -> {dep}')
+                errors.add(f'External library: {dep}')
+                continue
             if not target.is_file() or not target.resolve().is_relative_to(app.resolve()):
-                raise RuntimeError(f'Missing dependency: {path} -> {dep}')
+                errors.add(f'Missing dependency: {dep}')
         count += 1
+    if errors:
+        raise RuntimeError(' | '.join(sorted(errors)))
+    if total_imports < 20:
+        raise RuntimeError(f'Unexpected import count: {total_imports}')
     if count < 20:
         raise RuntimeError(f'Unexpected binary count: {count}')
     print('Verified arm64 support across', count, 'Mach-O files')
