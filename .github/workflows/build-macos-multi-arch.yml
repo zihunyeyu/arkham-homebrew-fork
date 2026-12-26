@@ -7,56 +7,19 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
+  actions: read
 env:
   VERSION: v3.5.3-studio.1
   PYTHONUTF8: '1'
   PIP_DISABLE_PIP_VERSION_CHECK: '1'
 jobs:
-  supersede:
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: write
-    steps:
-      - name: Withdraw the original build without AVIF support
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          prior="repos/$GITHUB_REPOSITORY/actions/runs/51998099362"
-          if [[ "$(gh api "$prior" --jq '.head_sha')" = b2a04b63233469590846031d6e2199bf1a0a6d1d && "$(gh api "$prior" --jq '.status')" != completed ]]; then
-            gh api -X POST "$prior/cancel"
-          fi
-  frontend:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - working-directory: arkham-app
-        run: |
-          npm ci --no-fund --no-audit
-          npm run build -- --outDir ../static --emptyOutDir
-          test -s ../static/index.html
-      - uses: actions/upload-artifact@v4
-        with:
-          name: renderer
-          path: static/
-          retention-days: 2
-          if-no-files-found: error
   desktop:
-    needs: frontend
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {os: windows-latest, target: win, spec: app.spec, requirements: requirements.txt}
-          - {os: macos-15, target: arm64, spec: app-macos.spec, requirements: requirements-macos.txt}
-          - {os: macos-15-intel, target: x86_64, spec: app-macos.spec, requirements: requirements-macos.txt}
-          - {os: ubuntu-22.04, target: '22.04', spec: app-linux.spec, requirements: requirements-linux.txt}
-          - {os: ubuntu-24.04, target: '24.04', spec: app-linux.spec, requirements: requirements-linux.txt}
+          - {os: macos-26, target: arm64, spec: app-macos.spec, requirements: requirements-macos.txt}
+          - {os: macos-26-intel, target: x86_64, spec: app-macos.spec, requirements: requirements-macos.txt}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
@@ -71,6 +34,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: renderer
+          run-id: 51998622156
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           path: static
       - uses: actions/setup-python@v5
         with:
@@ -79,29 +44,13 @@ jobs:
         run: |
           mkdir artifacts
           python -m pip install -r ${{ matrix.requirements }} pyinstaller==6.16.0
-          case "$RUNNER_OS" in
-            Windows) python -m pip install pywin32 ;;
-            macOS) test "$(uname -m)" = "$TARGET" ;;
-            Linux)
-              sudo apt-get update -qq
-              sudo apt-get install -y rpm libegl1 libxkbcommon-x11-0 libxcb-cursor0 libnss3 libx11-xcb1 libgl1
-              python -m pip install QtPy==2.4.3 PyQt6==6.7.1 PyQt6-WebEngine==6.7.0 PyQt6-Qt6==6.7.3 PyQt6-WebEngine-Qt6==6.7.3
-              python -c 'from PyQt6.QtWebEngineWidgets import QWebEngineView'
-              ;;
-          esac
+          test "$(uname -m)" = "$TARGET"
       - name: Verify initial state and freeze application
         run: |
           export ARKHAM_CONFIG_DIR="$(python -c 'import tempfile;print(tempfile.mkdtemp())')"
           python -c "import server,webview; c=server.app.test_client(); assert c.get('/').status_code == 200; assert c.get('/api/recent-directories').json['data']['directories'] == []"
           python -c "from PIL import Image;import io; f=io.BytesIO(); Image.new('RGB',(16,16)).save(f,'AVIF'); f.seek(0); assert Image.open(f).size==(16,16)"
           python -m PyInstaller --clean --noconfirm --log-level WARN ${{ matrix.spec }}
-      - name: Zip Windows x64
-        if: runner.os == 'Windows'
-        run: |
-          test -s 'dist/ArkhamHomebrew/Arkham Card Maker.exe'
-          python .github/scripts/clean_bundle.py dist/ArkhamHomebrew
-          python -m zipfile -c "artifacts/Arkham-Card-Maker-$VERSION-win.zip" 'dist/ArkhamHomebrew/Arkham Card Maker.exe' 'dist/ArkhamHomebrew/_internal'
-          python -m zipfile -t "artifacts/Arkham-Card-Maker-$VERSION-win.zip"
       - name: Build macOS disk image
         if: runner.os == 'macOS'
         run: |
@@ -113,12 +62,6 @@ jobs:
           ln -s /Applications image-root/Applications
           hdiutil create -volname "Arkham Card Maker" -srcfolder image-root -format UDZO "$dmg"
           hdiutil verify "$dmg"
-      - name: Build Linux archive and native package
-        if: runner.os == 'Linux'
-        run: |
-          test -x 'dist/Arkham Card Maker/Arkham Card Maker'
-          python .github/scripts/clean_bundle.py 'dist/Arkham Card Maker'
-          bash .github/scripts/linux-release.sh "$TARGET"
       - uses: actions/upload-artifact@v4
         with:
           name: native-${{ matrix.target }}
@@ -127,16 +70,35 @@ jobs:
           retention-days: 5
           if-no-files-found: error
   publish:
-    needs: [supersede, desktop]
+    needs: desktop
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/download-artifact@v4
         with:
           pattern: native-*
           merge-multiple: true
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-win
+          run-id: 51998622156
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-22.04
+          run-id: 51998622156
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-24.04
+          run-id: 51998622156
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           path: release
       - name: Verify seven files and publish the release
         working-directory: release
