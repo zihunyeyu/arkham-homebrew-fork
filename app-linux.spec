@@ -6,28 +6,20 @@ a = Analysis(
     binaries=[],
     datas=[
         ('fonts', 'fonts'),
+        ('arkham-app/src/config/glossary.json', 'arkham-app/src/config'),
+        ('arkham-app/src/config/glossary-ja.json', 'arkham-app/src/config'),
+        ('arkham-app/src/config/textIcons.json', 'arkham-app/src/config'),
         ('images', 'images'),
         ('static', 'static'),
-        ('prompt', 'prompt'),
+        ('prompt/player_card_picture.txt', 'prompt'),
+        ('localizer/core_2026_profiles.json', 'localizer'),
+        ('LICENSE', '.'),
         ('cardback', 'cardback'),
         ('templates', 'templates'),
     ],
     hiddenimports=[
-        # pywebview Qt 依赖 (Ubuntu 22.04 使用 PyQt5，Ubuntu 24.04+ 使用 PyQt6)
-        # PyQt5 模块 (Ubuntu 22.04)
-        'PyQt5',
-        'PyQt5.QtCore',
-        'PyQt5.QtGui',
-        'PyQt5.QtWidgets',
-        'PyQt5.QtWebEngineWidgets',
-        # PyQt6 模块 (Ubuntu 24.04+)
-        'PyQt6',
-        'PyQt6.QtCore',
-        'PyQt6.QtGui',
-        'PyQt6.QtWidgets',
-        'PyQt6.QtWebEngineWidgets',
-        # pywebview 平台模块
-        'webview.platforms.qt',
+        'qtpy', 'PyQt6.QtCore', 'PyQt6.QtGui', 'PyQt6.QtWidgets',
+        'PyQt6.QtWebEngineCore', 'PyQt6.QtWebEngineWidgets', 'webview.platforms.qt',
     ],
     hookspath=[],
     hooksconfig={},

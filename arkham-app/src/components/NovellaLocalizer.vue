@@ -95,6 +95,7 @@ import { FolderOpenOutline } from '@vicons/ionicons5';
 import { ref, shallowRef, computed, onMounted } from 'vue';
 import { CardService, WorkspaceService } from '@/api';
 import { httpClient } from '@/api/http-client';
+import { assertWorkspaceBinding, currentWorkspaceBinding, requestWorkspace, type WorkspaceBinding } from '@/api/workspace-request';
 import { listIcons, saveIcon } from '@/api/card-icons';
 import type { CardData } from '@/api/types';
 
@@ -105,9 +106,11 @@ type Draft = CardData & {
   back?: CardData & { share_front_picture?: number | string; picture_layout?: { mode: string; scale: number } };
 };
 interface Prepared { card: Draft; source: string; mask: string; prompt: string }
-const props = defineProps<{ parentPath?: string; initialName?: string }>();
+const props = defineProps<{ parentPath?: string; initialName?: string; workspaceBinding?: WorkspaceBinding }>();
 const emit = defineEmits<{ close: []; 'open-card': [filename: string, cardType?: string] }>();
 const tr = uiText;
+const binding = props.workspaceBinding ?? currentWorkspaceBinding();
+const assertWorkspace = () => assertWorkspaceBinding(binding);
 const cards = ref<Entry[]>([]);
 const core = ref<Entry[]>([]);
 const loaded = ref(false);
@@ -167,7 +170,8 @@ async function load() {
   loading.value = true;
   error.value = '';
   try {
-    const data = (await httpClient.get<{cards: Entry[]; core: Entry[]; ai: boolean}>('/api/localizer/catalog')).data.data!;
+    const data = await requestWorkspace<{cards: Entry[]; core: Entry[]; ai: boolean}>('/api/localizer/catalog', binding);
+    if (binding !== currentWorkspaceBinding()) return;
     cards.value = [...data.cards].sort((a,b) => a.code.localeCompare(b.code));
     ai.value = data.ai;
     core.value = data.core || [];
@@ -259,13 +263,19 @@ async function ensureNovellaFooter(card: Draft) {
   const filename = card.footer_icon_path;
   if (filename !== 'official-footer-hoth.svg') return;
   // Preserve existing artwork and user-defined placement.
-  if ((await listIcons('footer')).some(icon => icon.value === filename)) return;
+  assertWorkspace();
+  const existing = await listIcons('footer');
+  assertWorkspace();
+  if (existing.some(icon => icon.value === filename)) return;
   const response = await fetch('/official-icons/footer.json');
+  assertWorkspace();
   const icons: {glyph: string; svg: string}[] = response.ok ? await response.json() : [];
+  assertWorkspace();
   const svg = icons.find(icon => icon.glyph === 'novella')?.svg;
   if (!svg) throw new Error(tr('找不到小说卡扩展包图标', 'Novella collection icon unavailable'));
   // Use the calibrated mark for each template, as in the offline agent kit.
   await saveIcon('footer', {filename, svg}, {scale: 100, x: 0, y: 0});
+  assertWorkspace();
 }
 
 async function save() {
@@ -278,9 +288,14 @@ async function save() {
   const name = basename.value + '.card';
   const path = props.parentPath ? props.parentPath + '/' + name : name;
   try {
-    await ensureNovellaFooter(draft.value);
-    await WorkspaceService.createFile(name, JSON.stringify(draft.value, null, 2), props.parentPath);
-    emit('open-card', path, draft.value.type);
+    assertWorkspace();
+    const card = draft.value;
+    const content = JSON.stringify(card, null, 2);
+    await ensureNovellaFooter(card);
+    assertWorkspace();
+    await WorkspaceService.createFile(name, content, props.parentPath, binding);
+    assertWorkspace();
+    emit('open-card', path, card.type);
     emit('close');
   } catch (e) { report(e); } finally { saving.value = false; }
 }

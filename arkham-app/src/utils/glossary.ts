@@ -1,11 +1,51 @@
 export interface GlossaryEntry {
   id: string;
-  category: 'trait' | 'class' | 'type' | 'keyword';
+  category: 'trait' | 'class' | 'type' | 'keyword' | 'action' | 'icon';
   texts: Record<string, string>;
 }
 
-function canonical(text: string) {
+export function canonical(text: string) {
   return text.trim().normalize('NFKC').toLowerCase();
+}
+
+export function mergeGlossary(base: GlossaryEntry[], overrides: GlossaryEntry[]) {
+  const byId = new Map(base.map(entry => [entry.id, entry]));
+  for (const entry of overrides) {
+    byId.set(entry.id, { ...entry, texts: { ...byId.get(entry.id)?.texts, ...entry.texts } });
+  }
+  return [...byId.values()];
+}
+
+export function filterGlossary(entries: GlossaryEntry[], query: string, category: string, language: string, missing: boolean) {
+  const search = searchText(query);
+  return entries.filter(entry => {
+    if (category && entry.category !== category) return false;
+    if (missing && entry.texts[language]) return false;
+    if (!search) return true;
+    const texts = language ? [entry.texts[language] || ''] : Object.values(entry.texts);
+    return [entry.id, ...texts].some(value => searchText(value).includes(search));
+  });
+}
+
+// Report collisions introduced by this change, while allowing existing ambiguous entries.
+export function glossaryConflict(before: GlossaryEntry[], after: GlossaryEntry[], changed: GlossaryEntry[]) {
+  const previous = new Map(before.map(entry => [entry.id, entry]));
+  const index = new Map<string, string>();
+  for (const entry of after) {
+    for (const [language, text] of Object.entries(entry.texts)) {
+      const key = JSON.stringify([entry.category, language, canonical(text)]);
+      const other = index.get(key);
+      if (other && other !== entry.id) {
+        const old = previous.get(other)?.texts[language];
+        const current = previous.get(entry.id)?.texts[language];
+        if (changed.some(item => item.id === other || item.id === entry.id) &&
+            (!old || !current || canonical(old) !== canonical(current))) {
+          return { language, text, ids: [other, entry.id] };
+        }
+      }
+      index.set(key, entry.id);
+    }
+  }
 }
 
 export function searchText(text: string) {

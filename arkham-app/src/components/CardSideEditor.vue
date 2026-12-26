@@ -252,7 +252,8 @@ const { t, locale } = useI18n();
 const message = useMessage();
 
 // 当前面的数据（使用响应式引用确保数据独立）
-const sideCardData = reactive({ ...props.cardData });
+// 深层字段的编辑必须经过 update-card-data，避免直接改写父级数组和嵌套对象。
+const sideCardData = reactive<Record<string, any>>({});
 
 // 兼容仅包含 picture_path（如中文重制工程）的卡牌：加载工作区插画供编辑器预览与排版
 const resolvedPictureFromPath = ref('');
@@ -347,7 +348,9 @@ watch(() => props.cardData, (newData) => {
     Object.keys(sideCardData).forEach(key => {
         delete sideCardData[key];
     });
-    Object.assign(sideCardData, newData);
+    Object.assign(sideCardData, JSON.parse(JSON.stringify(newData, (key, value) =>
+        key === 'picture_base64' ? undefined : value)));
+    if (newData.picture_base64 !== undefined) sideCardData.picture_base64 = newData.picture_base64;
 
     // 确保类型同步更新
     if (newData.type !== currentSideType.value) {
@@ -912,7 +915,8 @@ const updateSideData = (fieldKey: string, value: any) => {
         sideCardData.s1_variant = '';
         emit('update-card-data', props.side, 's1_variant', '');
     }
-    emit('update-card-data', props.side, fieldKey, value);
+    emit('update-card-data', props.side, fieldKey,
+        value && typeof value === 'object' ? JSON.parse(JSON.stringify(value)) : value);
     emit('trigger-preview');
 };
 

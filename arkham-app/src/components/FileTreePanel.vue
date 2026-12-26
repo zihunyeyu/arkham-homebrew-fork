@@ -669,6 +669,9 @@ import {
 // 导入API服务
 import { WorkspaceService, ApiError, CardService, TtsExportService, ArkhamDBService, ConfigService } from '@/api';
 import { uiText } from '@/locales';
+import { currentWorkspaceBinding, isWorkspaceChangedError, type WorkspaceBinding } from '@/api/workspace-request';
+import { containsPath, remapPath } from '@/utils/workspaceDrafts';
+import type { PathChange } from '@/utils/workspaceDrafts';
 import StandardExportPushModal from './StandardExportPushModal.vue';
 import { StandardExportIcon } from './icons/StandardExportIcons';
 import type { SelectionMode } from '@/types/standard-export';
@@ -676,11 +679,14 @@ import type { CardData, ExportCardParams, ArkhamDBContentPack, FileNodeData } fr
 
 interface Props {
   width: number | string;
+  workspaceBinding?: WorkspaceBinding;
+  changePath: (change: PathChange, operation: () => Promise<PathChange['changes'] | void>) => Promise<boolean>;
   selectedFile?: TreeOption | null;
   unsavedFilePaths?: string[]; // 新增：未保存文件路径列表
 }
 
 const props = defineProps<Props>();
+const workspaceBinding = props.workspaceBinding ?? currentWorkspaceBinding();
 
 const emit = defineEmits<{
   'toggle': [];
@@ -1489,33 +1495,21 @@ const removeBookmark = (option: TreeOption | null, silent = false) => {
   }
 };
 
-const removeBookmarksByPrefix = (prefix: string) => {
-  const normalized = `${prefix}`;
-  const filtered = bookmarkedPaths.value.filter(path => path !== normalized && !path.startsWith(`${normalized}/`));
-  if (filtered.length !== bookmarkedPaths.value.length) {
-    bookmarkedPaths.value = filtered;
-  }
-};
-
-const updateBookmarkPath = (oldPath: string, newPath: string) => {
-  if (!oldPath || !newPath) return;
-  let changed = false;
-  const updated: string[] = [];
-  const prefix = `${oldPath}/`;
-  const replacePrefix = `${newPath}/`;
-  for (const path of bookmarkedPaths.value) {
-    if (path === oldPath) {
-      updated.push(newPath);
-      changed = true;
-    } else if (path.startsWith(prefix)) {
-      updated.push(path.replace(prefix, replacePrefix));
-      changed = true;
-    } else {
-      updated.push(path);
-    }
-  }
-  if (changed) {
-    bookmarkedPaths.value = Array.from(new Set(updated));
+const updatePathLists = (change: PathChange) => {
+  const rewrite = (path: string) => {
+    if (path === change.from && change.type !== 'card') return null;
+    return remapPath(path, change);
+  };
+  const keepPath = (path: string | null): path is string => path !== null;
+  bookmarkedPaths.value = [...new Set(bookmarkedPaths.value.map(rewrite).filter(keepPath))];
+  temporaryWorkspaceItems.value = temporaryWorkspaceItems.value.flatMap(item => {
+    const path = rewrite(item.path);
+    if (!path) return [];
+    return [{ ...item, path, label: path.split('/').pop() || item.label }];
+  });
+  standardExportPaths.value = standardExportPaths.value.map(rewrite).filter(keepPath);
+  for (const path of pendingCardTypes.value.keys()) {
+    if (containsPath(change.from, path)) pendingCardTypes.value.delete(path);
   }
 };
 
@@ -1699,53 +1693,6 @@ const handleTempWorkspaceTagClose = (path: string, event: MouseEvent) => {
   removeTemporaryWorkspaceItem(path);
 };
 
-const removeTemporaryWorkspaceByPrefix = (prefix: string) => {
-  const normalized = `${prefix}`;
-  const filtered = temporaryWorkspaceItems.value.filter(item => item.path !== normalized && !item.path.startsWith(`${normalized}/`));
-  if (filtered.length !== temporaryWorkspaceItems.value.length) {
-    temporaryWorkspaceItems.value = filtered;
-  }
-};
-
-const updateTemporaryWorkspacePath = (oldPath: string, newPath: string, newLabel: string) => {
-  if (temporaryWorkspaceItems.value.length === 0) return;
-
-  const prefix = `${oldPath}/`;
-  const replacePrefix = `${newPath}/`;
-  let changed = false;
-
-  const updated = temporaryWorkspaceItems.value.map(item => {
-    if (item.path === oldPath) {
-      changed = true;
-      return {
-        ...item,
-        path: newPath,
-        label: newLabel
-      };
-    }
-    if (item.path.startsWith(prefix)) {
-      const updatedPath = item.path.replace(prefix, replacePrefix);
-      const node = findNodeByPath(fileTreeData.value, updatedPath);
-      if (node) {
-        changed = true;
-        return {
-          path: node.path as string,
-          label: node.label as string,
-          key: node.key as string | number,
-          type: node.type
-        };
-      }
-      changed = true;
-      return { ...item, path: updatedPath };
-    }
-    return item;
-  });
-
-  if (changed) {
-    temporaryWorkspaceItems.value = updated;
-  }
-};
-
 const clearTemporaryWorkspace = () => {
   if (temporaryWorkspaceItems.value.length === 0) return;
   temporaryWorkspaceItems.value = [];
@@ -1760,7 +1707,6 @@ const openTemporaryWorkspaceItem = (path: string) => {
   }
 
   const key = node.key as string | number;
-  selectedKeys.value = [key];
   const ancestorKeys = findAncestorKeys(fileTreeData.value, path);
   if (ancestorKeys) {
     const expandedSet = new Set<string | number>(expandedKeys.value);
@@ -1882,31 +1828,35 @@ const removeNodeFromTree = (nodes: TreeOption[], path: string): boolean => {
   return false;
 };
 
-// 更新树中节点的信息
-const updateNodeInTree = (nodes: TreeOption[], oldPath: string, newLabel: string, newPath: string): boolean => {
+// 保留扫描分配的 key，目录下的所有路径一起更新。
+const updateNodeInTree = (nodes: TreeOption[], change: PathChange) => {
   for (const node of nodes) {
-    if (node.path === oldPath) {
-      node.label = newLabel;
-      node.path = newPath;
-      return true;
-    }
-    if (node.children) {
-      if (updateNodeInTree(node.children, oldPath, newLabel, newPath)) {
-        return true;
+    if (typeof node.path === 'string' && containsPath(change.from, node.path)) {
+      if (node.path === change.from) {
+        node.label = change.to?.split('/').pop();
+        node.type = change.type;
       }
+      node.path = remapPath(node.path, change);
+      if (node.children) updateNodeInTree(node.children, change);
+    } else if (node.children) {
+      updateNodeInTree(node.children, change);
     }
   }
-  return false;
 };
 
 // 加载文件树
+let treeLoadId = 0;
 const loadFileTree = async () => {
+  const id = ++treeLoadId;
   loading.value = true;
   try {
     const data = await WorkspaceService.getFileTree(false);
+    if (id !== treeLoadId) return;
     // API返回的是单个根节点对象,需要转换为数组
     if (data.fileTree) {
+      const selectedPaths = multiSelectMode.value ? selectedCardPaths.value : [];
       fileTreeData.value = [convertFileTreeData(data.fileTree)];
+      buildPathIndex(fileTreeData.value);
 
       pruneBookmarksAgainstTree();
       pruneTemporaryWorkspaceItems();
@@ -1917,7 +1867,14 @@ const loadFileTree = async () => {
       }
 
       // 若已有选中文件（例如从上次会话恢复），按 path 解析真实 key 并展开祖先
-      syncSelectionFromPath();
+      if (multiSelectMode.value) {
+        selectedKeys.value = selectedPaths.flatMap(path => {
+          const node = pathToNodeMap.value.get(path);
+          return node?.type === 'card' && node.key != null ? [node.key] : [];
+        });
+      } else {
+        syncSelectionFromPath();
+      }
 
       // EP-003: 如果返回了scanId，启动渐进式加载轮询
       if (data.scanId) {
@@ -1929,6 +1886,7 @@ const loadFileTree = async () => {
       expandedKeys.value = [];
     }
   } catch (error) {
+    if (id !== treeLoadId) return;
     console.error('加载文件树失败:', error);
     if (error instanceof ApiError) {
       message.error(`${t('workspaceMain.fileTree.messages.loadFailed')}: ${error.message}`);
@@ -1938,7 +1896,7 @@ const loadFileTree = async () => {
     fileTreeData.value = [];
     expandedKeys.value = [];
   } finally {
-    loading.value = false;
+    if (id === treeLoadId) loading.value = false;
   }
 };
 
@@ -2434,7 +2392,7 @@ const handleCreateCard = async () => {
     // 新建卡牌默认第二季（显式 art_version，旧卡无此字段仍按第一季）
     const defaultContent = JSON.stringify({ version: '2.0', art_version: '2.0' }, null, 2);
 
-    await WorkspaceService.createFile(fileName, defaultContent, parentPath);
+    await WorkspaceService.createFile(fileName, defaultContent, parentPath, workspaceBinding);
 
     // 构建新节点路径
     const newPath = parentPath
@@ -2457,7 +2415,9 @@ const handleCreateCard = async () => {
     createCardForm.value.name = '';
   } catch (error) {
     console.error('创建卡牌失败:', error);
-    if (error instanceof ApiError) {
+    if (isWorkspaceChangedError(error)) {
+      message.error(error.message);
+    } else if (error instanceof Error) {
       message.error(`${t('workspaceMain.fileTree.messages.createCardFailed')}: ${error.message}`);
     } else if (error.errors) {
       // 表单验证错误，不显示消息
@@ -2471,7 +2431,7 @@ const handleCreateCard = async () => {
 
 // 处理重命名
 const handleRename = async () => {
-  if (!renameFormRef.value || !contextMenuTarget.value?.path) return;
+  if (!renameFormRef.value || !contextMenuTarget.value?.path || loading.value) return;
 
   try {
     await renameFormRef.value.validate();
@@ -2483,24 +2443,17 @@ const handleRename = async () => {
       : renameForm.value.filename;
 
     const oldPath = contextMenuTarget.value.path;
-    await WorkspaceService.renameItem(oldPath, newName);
-
-    // 构建新路径
-    const pathParts = oldPath.split('/');
-    pathParts[pathParts.length - 1] = newName;
-    const newPath = pathParts.join('/');
-
-    // 直接在文件树中更新节点
-    updateNodeInTree(fileTreeData.value, oldPath, newName, newPath);
-
-    // 如果是文件，更新类型
-    const targetNode = findNodeByPath(fileTreeData.value, newPath);
-    if (targetNode && targetNode.type !== 'directory' && targetNode.type !== 'workspace') {
-      targetNode.type = getFileType(newName);
-    }
-
-    updateBookmarkPath(oldPath, newPath);
-    updateTemporaryWorkspacePath(oldPath, newPath, newName);
+    if (typeof oldPath !== 'string') return;
+    const newPath = oldPath.slice(0, oldPath.lastIndexOf('/') + 1) + newName;
+    const change: PathChange = {
+      from: oldPath,
+      to: newPath,
+      type: showExtensionField.value ? getFileType(newName) : String(contextMenuTarget.value.type)
+    };
+    if (!await props.changePath(change, () => WorkspaceService.renameItem(oldPath, newName))) return;
+    updateNodeInTree(fileTreeData.value, change);
+    updatePathLists(change);
+    buildPathIndex(fileTreeData.value);
 
     message.success(t('workspaceMain.fileTree.messages.renameSuccess'));
     showRenameDialog.value = false;
@@ -2522,18 +2475,24 @@ const handleRename = async () => {
 
 // 处理删除
 const handleDelete = async () => {
-  if (!contextMenuTarget.value?.path) return;
+  if (!contextMenuTarget.value?.path || loading.value) return;
 
   try {
     deleting.value = true;
     const pathToDelete = contextMenuTarget.value.path;
+    if (typeof pathToDelete !== 'string') return;
 
-    await WorkspaceService.deleteItem(pathToDelete);
+    const change = { from: pathToDelete };
+    if (!await props.changePath(change, () => WorkspaceService.deleteItem(pathToDelete))) return;
 
-    // 直接从文件树中删除节点
+    const removedKeys = new Set([...pathToNodeMap.value.values()]
+      .filter(node => typeof node.path === 'string' && containsPath(pathToDelete, node.path))
+      .map(node => node.key));
+    selectedKeys.value = selectedKeys.value.filter(key => !removedKeys.has(key));
+    expandedKeys.value = expandedKeys.value.filter(key => !removedKeys.has(key));
     removeNodeFromTree(fileTreeData.value, pathToDelete);
-    removeBookmarksByPrefix(pathToDelete);
-    removeTemporaryWorkspaceByPrefix(pathToDelete);
+    updatePathLists(change);
+    buildPathIndex(fileTreeData.value);
 
     message.success(t('workspaceMain.fileTree.messages.deleteSuccess'));
     showDeleteDialog.value = false;
@@ -3043,7 +3002,7 @@ const handleCopy = async () => {
     const fileName = contextMenuTarget.value.label as string;
     
     // 读取文件内容
-    const content = await WorkspaceService.getFileContent(filePath);
+    const content = await WorkspaceService.getFileContent(filePath, workspaceBinding);
     
     // 保存到剪贴板状态
     copiedFile.value = {
@@ -3055,7 +3014,7 @@ const handleCopy = async () => {
     message.success(t('workspaceMain.fileTree.messages.copySuccess'));
   } catch (error) {
     console.error('复制文件失败:', error);
-    message.error(t('workspaceMain.fileTree.messages.copyFailed'));
+    message.error(isWorkspaceChangedError(error) ? error.message : t('workspaceMain.fileTree.messages.copyFailed'));
   }
 };
 
@@ -3085,7 +3044,7 @@ const handlePaste = async () => {
     const newName = generateUniqueFileName(originalName, parentPath);
     
     // 创建新文件
-    await WorkspaceService.createFile(newName, copiedFile.value.content, parentPath);
+    await WorkspaceService.createFile(newName, copiedFile.value.content, parentPath, workspaceBinding);
     
     // 构建新节点路径
     const newPath = parentPath ? `${parentPath}/${newName}` : newName;
@@ -3103,7 +3062,7 @@ const handlePaste = async () => {
     message.success(t('workspaceMain.fileTree.messages.pasteSuccess'));
   } catch (error) {
     console.error('粘贴文件失败:', error);
-    message.error(t('workspaceMain.fileTree.messages.pasteFailed'));
+    message.error(isWorkspaceChangedError(error) ? error.message : t('workspaceMain.fileTree.messages.pasteFailed'));
   }
 };
 
@@ -3380,6 +3339,7 @@ watch(expandedKeys, () => {
 
 // 监听 selectedFile 的变化，同步 selectedKeys
 watch(() => props.selectedFile, (newFile) => {
+  if (multiSelectMode.value) return;
   if (newFile && newFile.key) {
     // 更新选中状态，确保树组件显示正确的选中项
     selectedKeys.value = [newFile.key];

@@ -1,0 +1,57 @@
+import { getCurrentLanguage } from './index'
+
+// zh, en, zh-CHT, ja, ru, pl
+const labels = {
+  workspace: ['工作区', 'Workspace', '工作區', '作業環境', 'Проект', 'Projekt'],
+  global: ['全局', 'Global', '全域', '全体', 'Общие', 'Globalne'],
+  builtin: ['内置', 'Built-in', '內建', '組み込み', 'Встроенные', 'Wbudowane'],
+  config: ['语言配置', 'Language settings', '語言設定', '言語設定', 'Настройки языка', 'Ustawienia języka'],
+  priority: ['同一 ID 的各语言按此顺序取值', 'Priority per ID and language', '同一 ID 的各語言按此順序取值', '同一 ID・言語の優先順位', 'Приоритет для каждого ID и языка', 'Priorytet dla danego ID i języka'],
+  action: ['行动', 'Action', '行動', 'アクション', 'Действие', 'Akcja'],
+  icon: ['图标', 'Icon', '圖示', 'アイコン', 'Значок', 'Ikona'],
+  all: ['全部语言', 'All languages', '全部語言', 'すべての言語', 'Все языки', 'Wszystkie języki'],
+  missing: ['仅缺译', 'Missing only', '僅缺譯', '未翻訳のみ', 'Без перевода', 'Tylko braki'],
+  custom: ['仅自定义', 'Custom only', '僅自訂', 'カスタムのみ', 'Только свои', 'Tylko własne'],
+  add: ['新增词条', 'Add term', '新增詞條', '用語を追加', 'Добавить термин', 'Dodaj termin'],
+  edit: ['编辑', 'Edit', '編輯', '編集', 'Изменить', 'Edytuj'],
+  remove: ['删除自定义', 'Delete custom entry', '刪除自訂', 'カスタムを削除', 'Удалить свою запись', 'Usuń własny wpis'],
+  confirmRemove: ['删除后恢复下级词条或移除此词条。', 'Deleting restores the lower-priority entry or removes the term.', '刪除後恢復下級詞條或移除此詞條。', '削除すると下位の用語に戻るか、用語がなくなります。', 'После удаления вернётся исходный термин или запись исчезнет.', 'Po usunięciu wróci wpis niższego poziomu albo termin zniknie.'],
+  save: ['保存', 'Save', '儲存', '保存', 'Сохранить', 'Zapisz'],
+  saved: ['词库已更新', 'Glossary updated', '詞庫已更新', '用語集を更新しました', 'Словарь обновлён', 'Słownik zaktualizowany'],
+  inherit: ['留空时沿用下级词条。', 'Leave blank to inherit the lower-priority value.', '留空時沿用下級詞條。', '空欄では下位の値を使います。', 'Пустые поля наследуют значения нижнего уровня.', 'Puste pola dziedziczą wartość niższego poziomu.'],
+  invalid: ['请填写至少一种语言的译文，每项最多 120 个字符。', 'Enter at least one translation, up to 120 characters each.', '請填寫至少一種語言的譯文，每項最多 120 個字元。', '少なくとも１言語の訳語を各120文字以内で入力してください。', 'Введите хотя бы один перевод до 120 символов.', 'Wpisz co najmniej jeden przekład, do 120 znaków każdy.'],
+  collision: ['同类同语言词条冲突', 'Duplicate term in this category and language', '同類同語言詞條衝突', '同じ分類・言語で用語が重複しています', 'Повтор термина в категории и языке', 'Powtórzony termin w tej kategorii i języku'],
+  workspaceChanged: ['工作区已切换，请重新打开此项目后重试。', 'The workspace has changed. Reopen this project and retry.', '工作區已切換，請重新開啟此專案後再試。', '作業環境が切り替わりました。このプロジェクトを開き直してから再試行してください。', 'Рабочая область изменилась. Откройте проект заново и повторите попытку.', 'Obszar roboczy się zmienił. Otwórz ponownie ten projekt i spróbuj jeszcze raz.'],
+  stale: ['词库已变更，请重新加载并核对修改。', 'Glossary changed. Reload and verify your edits.', '詞庫已變更，請重新載入並核對修改。', '用語集が変更されました。再読み込みして編集を確認してください。', 'Словарь изменился. Обновите и проверьте правки.', 'Słownik zmienił się. Odśwież i sprawdź zmiany.'],
+  reload: ['重新加载', 'Reload', '重新載入', '再読み込み', 'Обновить', 'Odśwież'],
+  glossaryRefreshed: ['已载入最新词库。请核对草稿后再提交。', 'Latest glossary loaded. Review the draft before submitting.', '已載入最新詞庫。請核對草稿後再送出。', '最新の用語集を読み込みました。下書きを確認してから送信してください。', 'Загружен последний словарь. Проверьте черновик перед отправкой.', 'Wczytano najnowszy słownik. Sprawdź szkic przed zatwierdzeniem.'],
+  glossaryCurrent: ['词库现值', 'Current glossary value', '詞庫現值', '用語集の現在値', 'Текущее значение в словаре', 'Obecna wartość w słowniku'],
+  exportCustom: ['导出自定义', 'Export custom', '匯出自訂', 'カスタムを出力', 'Экспорт своих', 'Eksport własnych'],
+  updated: ['已有 ID', 'Existing IDs', '已有 ID', '既存 ID', 'Существующие ID', 'Istniejące ID'],
+  importInfo: ['仅覆盖所选范围内提供的语言。', 'Only supplied languages change in the selected scope.', '僅覆寫所選範圍內提供的語言。', '選択範囲で指定した言語のみ更新します。', 'В выбранной области изменятся только указанные языки.', 'W wybranym zakresie zmienią się tylko podane języki.'],
+  review: ['请核对', 'Review', '請核對', '要確認', 'Проверьте', 'Sprawdź'],
+  manual: ['手动填写', 'Edit manually', '手動填寫', '手入力', 'Ввести вручную', 'Wpisz ręcznie'],
+  check: ['检查译文', 'Check translation', '檢查譯文', '訳文を検証', 'Проверить перевод', 'Sprawdź przekład'],
+  corrected: ['修改后请重新检查。', 'Check again after editing.', '修改後請重新檢查。', '修正後に再検証してください。', 'После правки проверьте снова.', 'Po poprawce sprawdź ponownie.'],
+  retry: ['重试未译项', 'Retry missing fields', '重試未譯項', '未翻訳を再試行', 'Повторить для пустых полей', 'Ponów dla pustych pól'],
+  next: ['定位下一处', 'Next issue', '定位下一處', '次の問題へ', 'Следующая ошибка', 'Następny problem'],
+  line: ['行', 'Line', '行', '行', 'Строка', 'Wiersz'],
+  markup: ['核对标签与括号', 'Check tags and brackets', '核對標籤與括號', 'タグと括弧を確認', 'Проверьте теги и скобки', 'Sprawdź znaczniki i nawiasy'],
+  number: ['核对规则数字、符号及顺序', 'Check rule numbers, signs and order', '核對規則數字、符號及順序', '数値・符号・順序を確認', 'Проверьте числа, знаки и порядок', 'Sprawdź liczby, znaki i kolejność'],
+  keyword: ['核对关键词及其译法', 'Check keyword and translation', '核對關鍵詞及其譯法', 'キーワードと訳語を確認', 'Проверьте ключевое слово и перевод', 'Sprawdź słowo kluczowe i przekład'],
+  empty: ['请填写译文', 'Enter a translation', '請填寫譯文', '訳文を入力', 'Введите перевод', 'Wpisz przekład'],
+  breaks: ['核对换行与空行', 'Check line breaks and blank lines', '核對換行與空行', '改行と空行を確認', 'Проверьте переносы и пустые строки', 'Sprawdź podziały i puste wiersze'],
+  icons: ['核对图标与顺序', 'Check icons and order', '核對圖示與順序', 'アイコンと順序を確認', 'Проверьте значки и порядок', 'Sprawdź ikony i kolejność'],
+  sourceIssue: ['原文需在卡牌中修正', 'Correct the original on the card', '原文需在卡牌中修正', 'カードの原文を修正してください', 'Исправьте оригинал на карте', 'Popraw oryginał na karcie'],
+  failed: ['生成失败，已保留译文。可手动填写或重试。', 'Generation failed. Drafts kept. Edit or retry.', '產生失敗，已保留譯文。可手動填寫或重試。', '生成に失敗しました。下書きを保持しました。手入力か再試行を選んでください。', 'Сбой генерации. Черновики сохранены. Введите текст или повторите.', 'Błąd generowania. Zachowano szkice. Wpisz tekst lub ponów.'],
+  checkFailed: ['检查失败，请重试。', 'Check failed. Retry.', '檢查失敗，請重試。', '検証に失敗しました。再試行してください。', 'Проверка не удалась. Повторите.', 'Błąd sprawdzania. Ponów.'],
+  limit: ['每次最多 48 项、共 6000 字符，单项最多 5000 字符。', 'Up to 48 fields and 6,000 characters, 5,000 per field.', '每次最多 48 項、共 6000 字元，單項最多 5000 字元。', '最大48項目、合計6000文字、各5000文字まで。', 'До 48 полей и 6000 символов, по 5000 в поле.', 'Do 48 pól i 6000 znaków, po 5000 na pole.'],
+  checked: ['已通过检查', 'Checked', '已通過檢查', '検証済み', 'Проверено', 'Sprawdzono'],
+  checking: ['检查中', 'Checking', '檢查中', '検証中', 'Проверка', 'Sprawdzanie'],
+  keep: ['已有草稿会保留，只有空白项会请求翻译。', 'Drafts are kept. Only blank fields are sent.', '已有草稿會保留，只有空白項會請求翻譯。', '下書きは保持し、空欄のみ送信します。', 'Черновики сохраняются. Отправляются только пустые поля.', 'Szkice pozostają. Wysyłane są tylko puste pola.'],
+} satisfies Record<string, [string, string, string, string, string, string]>
+
+export function toolText(key: keyof typeof labels) {
+  const index = ['zh', 'en', 'zh-CHT', 'ja', 'ru', 'pl'].indexOf(getCurrentLanguage())
+  return labels[key][index] ?? labels[key][1]
+}

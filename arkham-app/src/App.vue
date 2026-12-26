@@ -7,6 +7,7 @@ import HomePage from './pages/HomePage.vue';
 import { DirectoryService } from '@/api/directory-service';
 import { ConfigService } from '@/api';
 import { setLanguage } from '@/locales';
+import { setWorkspaceBinding } from '@/api/workspace-request';
 import { matchesWorkspace, readPosition, startSession } from '@/utils/workspaceSession';
 const componentLocales = {
   zh: [zhCN, dateZhCN], 'zh-CHT': [zhTW, dateZhTW], en: [enUS, dateEnUS],
@@ -89,6 +90,7 @@ const workspaceParams = ref<WorkspaceParams>({
 
 // 导航到工作区
 const navigateToWorkspace = (params: WorkspaceParams) => {
+  setWorkspaceBinding(params.projectPath);
   startSession(params.projectPath);
   workspaceParams.value = params;
   currentPage.value = 'workspace';
@@ -96,6 +98,7 @@ const navigateToWorkspace = (params: WorkspaceParams) => {
 
 // 返回首页
 const navigateToHome = () => {
+  setWorkspaceBinding('');
   startSession('');
   currentPage.value = 'home';
 };
@@ -111,6 +114,7 @@ async function restoreWorkspace(path: string) {
     }
     const config = await ConfigService.getConfig().catch(() => null);
     if (config?.language) setLanguage(config.language);
+    setWorkspaceBinding(path);
     workspaceParams.value = {mode: 'folder', projectPath: path,
       projectName: path.split(/[/\\]/).filter(Boolean).pop() || path};
     currentPage.value = 'workspace';
@@ -139,6 +143,7 @@ if (previous) void restoreWorkspace(previous.path);
       <!-- 工作区页面 -->
       <WorkspacePage
         v-else-if="currentPage === 'workspace'"
+        :key="workspaceParams.projectPath"
         :mode="workspaceParams.mode"
         :project-path="workspaceParams.projectPath"
         :project-name="workspaceParams.projectName"

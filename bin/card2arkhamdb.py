@@ -7,6 +7,7 @@ import re
 from typing import Dict, Any, List, Optional
 
 from card_cdapter import CardAdapter
+from bin.incremental_export import DEFAULT_BACK_TYPES, has_custom_back
 
 
 class Card2ArkhamDBConverter:
@@ -63,12 +64,7 @@ class Card2ArkhamDBConverter:
     }
 
     # 默认卡背类型（不需要处理）
-    DEFAULT_BACK_TYPES = {
-        "玩家卡背",
-        "遭遇卡背",
-        "定制卡背",
-        "敌库卡背"
-    }
+    DEFAULT_BACK_TYPES = DEFAULT_BACK_TYPES
 
     # 默认卡背不导出图片：build 用官方默认链接渲染（无需自定义卡图）
     DEFAULT_BACK_URLS = {
@@ -83,7 +79,7 @@ class Card2ArkhamDBConverter:
         back = self.card_data.get("back")
         if not isinstance(back, dict):
             return None
-        return self.DEFAULT_BACK_URLS.get(str(back.get("type", "")))
+        return self.DEFAULT_BACK_URLS.get(str(back.get("type") or "").strip())
 
     def __init__(
             self,
@@ -230,15 +226,11 @@ class Card2ArkhamDBConverter:
             背面卡牌数据，如果不需要独立对象则返回None
         """
         back = self.card_data.get("back")
-        if not back or not isinstance(back, dict):
+        if not has_custom_back(self.card_data):
             return None
 
         back_type = back.get("type", "")
         front_type = self.card_data.get("type", "")
-
-        # 如果是默认卡背类型，不需要处理
-        if back_type in self.DEFAULT_BACK_TYPES:
-            return None
 
         # 检查是否为预设的默认双面组合
         if self._is_default_double_sided(front_type, back_type):
@@ -302,7 +294,7 @@ class Card2ArkhamDBConverter:
         # 创建背面转换器：必须带上 image_base / use_build_code，
         # 否则背面卡图会退回本地 file:// 路径（build 拿不到图）
         back_converter = Card2ArkhamDBConverter(
-            card_data={"back": {}, "build_code": f"{front_code}b", **back_data},
+            card_data={**back_data, "back": {}, "build_code": f"{front_code}b"},
             card_meta=self.card_meta,
             pack_code=self.pack_code,
             encounter_sets=self.encounter_sets,
@@ -335,17 +327,13 @@ class Card2ArkhamDBConverter:
         ):
             back_card["is_unique"] = True
 
-        # 交换图片URL：背面图片变为正面图片
-        # 因为独立背面对象在视图上显示为正面
-        if "back_image_url" in back_card:
-            back_card["image_url"] = back_card.pop("back_image_url")
-
-        if "back_thumbnail_url" in back_card:
-            back_card["thumbnail_url"] = back_card.pop("back_thumbnail_url")
-
-        # 移除背面相关的URL字段（独立对象不需要背面URL）
-        back_card.pop("back_image_url", None)
-        back_card.pop("back_thumbnail_url", None)
+        # 独立背面使用正面关联的背面图，禁止沿用正面的缩略图或再次追加 b。
+        urls = self._get_image_urls()
+        for key in ("image_url", "thumbnail_url"):
+            back_card.pop(key, None)
+            back_card.pop("back_" + key, None)
+            if urls.get("back_" + key):
+                back_card[key] = urls["back_" + key]
 
         return back_card
 
@@ -542,23 +530,20 @@ class Card2ArkhamDBConverter:
         # 本地卡图模式：由 base URL + build_code 派生（复用本地 HTTP 服务的卡图，
         # 如 ArkhamHorror 的 img/arkham/homebrew/<slug>/cards/<NNN>.avif）
         if self.image_base:
-            build_code = self.card_data.get("build_code") or ""
-            parts = (build_code or "").split(":")
+            build_code = str(self.card_data.get("build_code") or "").strip()
+            parts = build_code.split(":")
             if len(parts) >= 3:
                 slug = parts[1]
                 localpart = parts[-1]
                 base = f"{self.image_base.rstrip('/')}/homebrew/{slug}/cards/{localpart}"
                 urls["image_url"] = f"{base}.avif"
                 urls["thumbnail_url"] = f"{base}_thumbnail.avif"
-                # v2.0 双面卡（含调查员独立背面）：背面用 <NNN>b.avif / <NNN>b_thumbnail.avif
-                # 默认玩家/遭遇卡背不导出图片，直接用官方默认链接
-                if str(self.card_data.get("version", "")) == "2.0":
-                    default_back = self._default_back_url()
-                    if default_back:
-                        urls["back_image_url"] = default_back
-                    else:
-                        urls["back_image_url"] = f"{base}b.avif"
-                        urls["back_thumbnail_url"] = f"{base}b_thumbnail.avif"
+                default_back = self._default_back_url()
+                if default_back:
+                    urls["back_image_url"] = default_back
+                elif has_custom_back(self.card_data):
+                    urls["back_image_url"] = f"{base}b.avif"
+                    urls["back_thumbnail_url"] = f"{base}b_thumbnail.avif"
                 return urls
 
         front_url = self.card_meta.get("original_front_url", self.card_meta.get("front_url", ""))

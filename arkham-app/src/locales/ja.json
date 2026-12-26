@@ -219,6 +219,7 @@
         "unsaved": "未保存",
         "reload": "再試行",
         "previewFailed": "プレビューが失敗しました。カードを確認し、もう一度お試しください。",
+        "versionConflict": "ファイルが変更または削除されました。下書きは保持されています。ファイルを確認し、編集内容をバックアップしてから開き直してください。{path}",
         "reset": "このカードをクリア? 保存すると、ファイルを上書きします。",
         "more": "その他"
       },
@@ -521,6 +522,8 @@
           "createCardSuccess": "カードが正常に作成されました",
           "createCardFailed": "カード作成に失敗",
           "createCardFailedRetry": "カードの作成に失敗しました。もう一度お試しください",
+          "saveBeforeChange": "削除やファイル形式の変更を行う前に、対象の下書きを保存してください。",
+          "changePending": "ファイルを操作中です。しばらくお待ちください。",
           "renameSuccess": "首尾よく名前をつけて下さい",
           "renameFailed": "名前を変更できない",
           "renameFailedRetry": "変更が失敗しましたら、再度お試しください",

@@ -56,7 +56,6 @@ function apply(changes:Record<string,string>) {
     })
   }
   translations[source] = {...translations[source],front:original}
-  delete translations[target]
   emit('apply',next)
 }
 </script>

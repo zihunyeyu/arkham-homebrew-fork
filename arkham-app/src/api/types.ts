@@ -23,6 +23,7 @@ export enum ErrorCode {
   NO_WORKSPACE = 3001,
   WORKSPACE_ERROR_START = 3002,
   WORKSPACE_ERROR_END = 3020,
+  FILE_VERSION_CONFLICT = 3022,
   // 卡牌生成相关错误 (4001-4006)
   CARD_MISSING_DATA = 4001,
   CARD_GENERATE_ERROR = 4002,
@@ -139,6 +140,13 @@ export interface ErrorInfo {
 // 文件内容响应数据类型
 export interface FileContentData {
   content: string;
+  sha256: string;
+}
+
+export interface CardReferenceChange {
+  path: string;
+  before_sha256: string;
+  sha256: string;
 }
 
 // 图片内容响应数据类型
@@ -451,6 +459,8 @@ export interface ReportVisibleNodesRequest {
 export interface FileContentRequest {
   path: string;
   content?: string; // 用于保存文件时
+  require_existing?: boolean;
+  expected_sha256?: string;
 }
 
 // API响应类型

@@ -1,3 +1,5 @@
+import { requestWorkspace, type WorkspaceBinding } from './workspace-request'
+
 export interface AISettings {
   workspace: string
   revision: string
@@ -18,47 +20,80 @@ export interface AIDetectResult {
 }
 
 export interface TranslationInput {
+  field?: string
   text: string
   role: 'title' | 'rules' | 'trait' | 'flavor'
   terms?: Record<string, string>
 }
 
+export interface TranslationIssue {
+  index: number
+  line: number
+  code: 'markup' | 'number' | 'icon' | 'line' | 'empty' | 'keyword'
+  message: string
+}
+
+export type ValidationInput = TranslationInput & { translation?: string }
+
 export interface TranslationResult {
   translations: string[]
   cached: number
   sent: number
+  local?: number
   tokens: number | null
 }
 
-// Avoid logging request headers, credentials, or card text via HTTP debug interceptors.
-async function request<T>(path: string, method = 'GET', data?: object): Promise<T> {
-  const response = await fetch('/api/ai/' + path, {
-    method, cache: 'no-store', signal: AbortSignal.timeout(path === 'settings' ? 15000 : 105000), headers: { 'Content-Type': 'application/json', 'X-Card-Editor': '1' },
-    body: data ? JSON.stringify(data) : undefined,
+export type TranslationFailure = Error & {
+  reason?: string
+  issues?: TranslationIssue[]
+  partial?: { index: number; translation: string }[]
+}
+
+function request<T>(binding: WorkspaceBinding, path: string, method = 'GET', data?: object) {
+  return requestWorkspace<T>('/api/ai/' + path, binding, {
+    method, data, timeout: ['settings', 'validate'].includes(path) ? 15000 : 105000,
   })
-  const payload = await response.json()
-  if (!response.ok || payload.code !== 0) throw new Error(payload.msg || 'AI 服务不可用')
-  return payload.data as T
 }
-export function getAISettings() {
-  return request<AISettings>('settings')
+
+export function getAISettings(binding: WorkspaceBinding) {
+  return request<AISettings>(binding, 'settings')
 }
-export function saveAISettings(settings: AISettings & { apiKey?: string; clearKey?: boolean }) {
+export function saveAISettings(binding: WorkspaceBinding, settings: AISettings & { apiKey?: string; clearKey?: boolean }) {
   const { revision, provider, baseUrl, model, instructions, apiKey, clearKey } = settings
-  return request<AISettings>('settings', 'PUT', { revision, provider, baseUrl, model, instructions, apiKey, clearKey })
+  return request<AISettings>(binding, 'settings', 'PUT', { revision, provider, baseUrl, model, instructions, apiKey, clearKey })
 }
-export function testAISettings(revision: string) {
-  return request<{ok: boolean}>('test', 'POST', { revision })
+export function testAISettings(binding: WorkspaceBinding, revision: string) {
+  return request<{ok: boolean}>(binding, 'test', 'POST', { revision })
 }
-export function detectAISettings(params: {
+export function detectAISettings(binding: WorkspaceBinding, params: {
   revision: string
   baseUrl: string
   apiKey?: string
   clearKey?: boolean
   model?: string
 }) {
-  return request<AIDetectResult>('detect', 'POST', params)
+  return request<AIDetectResult>(binding, 'detect', 'POST', params)
 }
-export function translateFields(settings: AISettings, source: string, target: string, fields: TranslationInput[]) {
-  return request<TranslationResult>('translate', 'POST', { revision: settings.revision, source, target, fields })
+export async function translateFields(binding: WorkspaceBinding, settings: AISettings, source: string, target: string, fields: TranslationInput[]) {
+  try {
+    return await request<TranslationResult>(binding, 'translate', 'POST', { revision: settings.revision, source, target, fields })
+  } catch (e) {
+    const failure = e as TranslationFailure
+    if (Array.isArray(failure.partial)) {
+      const failed = new Set(failure.issues?.map(issue => issue?.index))
+      const seen = new Set<number>()
+      for (const value of failure.partial) {
+        if (!value || !Number.isInteger(value.index) || value.index < 0 || value.index >= fields.length ||
+          typeof value.translation !== 'string' || !value.translation.trim() || failed.has(value.index) || seen.has(value.index)) {
+          delete failure.partial
+          break
+        }
+        seen.add(value.index)
+      }
+    }
+    throw e
+  }
+}
+export function validateFields(binding: WorkspaceBinding, source: string, target: string, fields: ValidationInput[]) {
+  return request<{ issues: TranslationIssue[] }>(binding, 'validate', 'POST', { source, target, fields })
 }

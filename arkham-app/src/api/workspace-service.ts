@@ -1,10 +1,12 @@
 // src/api/workspace-service.ts
 import { httpClient, ApiError } from './http-client';
 import { API_ENDPOINTS } from './endpoints';
+import { requestWorkspace, type WorkspaceBinding } from './workspace-request';
 import type {
     FileTreeData,
     FileScanResponse,
     FileContentData,
+    CardReferenceChange,
     ImageContentData,
     FileInfoData,
     FileInfo,
@@ -116,14 +118,19 @@ export class WorkspaceService {
      * @param parentPath 父目录路径，可选
      * @throws {ApiError} 当创建失败时抛出错误
      */
-    public static async createFile(name: string, content?: string, parentPath?: string): Promise<void> {
+    public static async createFile(name: string, content?: string, parentPath?: string, binding?: WorkspaceBinding): Promise<void> {
+        const requestData: CreateFileRequest = {
+            name,
+            content,
+            parent_path: parentPath
+        };
+        if (binding) {
+            await requestWorkspace(API_ENDPOINTS.CREATE_FILE.url, binding, {
+                method: 'POST', data: requestData, timeout: API_ENDPOINTS.CREATE_FILE.timeout
+            });
+            return;
+        }
         try {
-            const requestData: CreateFileRequest = {
-                name,
-                content,
-                parent_path: parentPath
-            };
-            
             await httpClient.post(
                 API_ENDPOINTS.CREATE_FILE.url,
                 requestData,
@@ -145,20 +152,21 @@ export class WorkspaceService {
      * @param newName 新名称
      * @throws {ApiError} 当重命名失败时抛出错误
      */
-    public static async renameItem(oldPath: string, newName: string): Promise<void> {
+    public static async renameItem(oldPath: string, newName: string): Promise<CardReferenceChange[]> {
         try {
             const requestData: RenameItemRequest = {
                 old_path: oldPath,
                 new_name: newName
             };
             
-            await httpClient.put(
+            const response = await httpClient.put<{ changes: CardReferenceChange[] }>(
                 API_ENDPOINTS.RENAME_ITEM.url,
                 requestData,
                 {
                     timeout: API_ENDPOINTS.RENAME_ITEM.timeout
                 }
             );
+            return response.data.data?.changes ?? [];
         } catch (error) {
             if (error instanceof ApiError) {
                 throw error;
@@ -197,13 +205,22 @@ export class WorkspaceService {
      * @returns 文件内容
      * @throws {ApiError} 当获取失败时抛出错误
      */
-    public static async getFileContent(path: string): Promise<string> {
+    public static async getFileContent(path: string, binding?: WorkspaceBinding): Promise<string> {
+        return (await WorkspaceService.getFileSnapshot(path, binding)).content;
+    }
+
+    public static async getFileSnapshot(path: string, binding?: WorkspaceBinding): Promise<FileContentData> {
+        if (binding) {
+            return requestWorkspace(API_ENDPOINTS.GET_FILE_CONTENT.url, binding, {
+                params: { path }, timeout: API_ENDPOINTS.GET_FILE_CONTENT.timeout
+            });
+        }
         try {
             const url = `${API_ENDPOINTS.GET_FILE_CONTENT.url}?path=${encodeURIComponent(path)}`;
             const response = await httpClient.get<FileContentData>(url, {
                 timeout: API_ENDPOINTS.GET_FILE_CONTENT.timeout
             });
-            return response.data.data!.content;
+            return response.data.data!;
         } catch (error) {
             if (error instanceof ApiError) {
                 throw error;
@@ -260,20 +277,30 @@ export class WorkspaceService {
      * @param content 文件内容
      * @throws {ApiError} 当保存失败时抛出错误
      */
-    public static async saveFileContent(path: string, content: string): Promise<void> {
+    public static async saveFileContent(
+        path: string, content: string, requireExisting = false, expectedSha256?: string, binding?: WorkspaceBinding
+    ) {
+        const requestData: FileContentRequest = {
+            path,
+            content,
+            ...(requireExisting && { require_existing: true }),
+            ...(expectedSha256 !== undefined && { expected_sha256: expectedSha256 })
+        };
+        if (binding) {
+            const result = await requestWorkspace<{ sha256: string }>(API_ENDPOINTS.SAVE_FILE_CONTENT.url, binding, {
+                method: 'PUT', data: requestData, timeout: API_ENDPOINTS.SAVE_FILE_CONTENT.timeout
+            });
+            return result.sha256;
+        }
         try {
-            const requestData: FileContentRequest = {
-                path,
-                content
-            };
-
-            await httpClient.put(
+            const response = await httpClient.put<{ sha256: string }>(
                 API_ENDPOINTS.SAVE_FILE_CONTENT.url,
                 requestData,
                 {
                     timeout: API_ENDPOINTS.SAVE_FILE_CONTENT.timeout
                 }
             );
+            return response.data.data?.sha256;
         } catch (error) {
             if (error instanceof ApiError) {
                 throw error;

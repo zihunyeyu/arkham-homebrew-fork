@@ -1,5 +1,6 @@
 <template>
-    <div class="form-pane">
+    <div class="form-pane" :inert="pathChanging" @pointerdown.capture="beginPointer"
+        @focusout.capture="history.separate()" @input.capture="captureInput" @input="inputEvent = undefined">
         <!-- 工作区复用路径栏。独立模板编辑器没有工作区顶栏，操作留在本地。 -->
         <div class="pane-header">
             <span v-if="templateDraft" class="pane-title">{{ selectedFile?.label || $t('cardEditor.panel.cardEditor') }}</span>
@@ -13,12 +14,22 @@
                 </n-radio-group>
             </Teleport>
             <Teleport defer to="#workspace-card-actions" :disabled="!!templateDraft">
-                <div v-if="hasUnsavedChanges || hasUnsavedFiles || canTranslate" class="editor-tools">
+                <div v-if="ready || hasUnsavedFiles" class="editor-tools">
+                    <n-button-group v-if="ready" class="history-tools">
+                        <n-button size="small" :disabled="!canUndo" :aria-label="undoLabel" :title="undoLabel"
+                            @mousedown.prevent @click="stepHistory('undo')">
+                            <template #icon><n-icon :component="ArrowUndoOutline" /></template>
+                        </n-button>
+                        <n-button size="small" :disabled="!canRedo" :aria-label="redoLabel" :title="redoLabel"
+                            @mousedown.prevent @click="stepHistory('redo')">
+                            <template #icon><n-icon :component="ArrowRedoOutline" /></template>
+                        </n-button>
+                    </n-button-group>
                     <span v-if="hasUnsavedChanges" class="unsaved-indicator" :title="$t('workspaceMain.editor.unsaved')">
                         {{ $t('workspaceMain.editor.unsaved') }}
                     </span>
                     <n-button size="small" @click="triggerSaveAll" v-if="hasUnsavedFiles" :loading="batchSaving"
-                        :title="saveAllLabel" :aria-label="saveAllLabel" :disabled="saving || (!ready && selectedFile?.type === 'card' && !loadFailed)">
+                        :title="saveAllLabel" :aria-label="saveAllLabel" :disabled="pathChanging || saving || (!ready && selectedFile?.type === 'card' && !loadFailed)">
                         <template #icon><n-icon :component="SaveOutline" /></template>
                         <span class="tool-text">{{ $t('cardEditor.panel.saveAll') }} </span>({{ unsavedFilesCount }})
                     </n-button>
@@ -66,9 +77,9 @@
             </div>
             <div v-else-if="!ready" class="empty-state"><n-spin /></div>
             <div v-else-if="translationLanguage" class="form-wrapper">
-                <CardTranslationEditor :card="currentCardData" :side="currentSide" :languages="languageOptions"
+                <CardTranslationEditor :key="currentCardKey" :card="currentCardData" :side="currentSide" :languages="languageOptions"
                     :configs="cardTypeConfigs" v-model:target="translationLanguage"
-                    @update:translations="updateCardSideData('front', 'translations', $event)" />
+                    @update:translations="updateTranslations" />
             </div>
             <!-- 卡牌编辑器内容 -->
             <template v-else>
@@ -111,14 +122,14 @@
                     <div class="shared-components" v-if="hasAnyValidCardData">
                         <!-- 牌库选项编辑器（调查员的构筑限制在这里） -->
                         <div v-show="activeGroup === 'deck'">
-                            <DeckOptionEditor :card-data="currentCardData" :card-type="currentSideType"
+                            <DeckOptionEditor :key="sharedRevision" :card-data="currentCardData" :card-type="currentSideType"
                                 :is-double-sided="isDoubleSided" :current-side="currentSide"
                                 @update-deck-options="updateDeckOptions" />
                         </div>
 
                         <!-- TTS 选项 -->
                         <div v-show="activeGroup === 'tts'">
-                            <TtsScriptEditor :card-data="currentCardData" :card-type="currentCardType"
+                            <TtsScriptEditor :key="sharedRevision" :card-data="currentCardData" :card-type="currentCardType"
                                 :is-double-sided="isDoubleSided" :current-side="currentSide"
                                 @update-tts-script="updateTtsScript">
                                 <n-form-item :label="$t('cardEditor.panel.cardRemarks')" label-placement="top" size="small">
@@ -137,7 +148,7 @@
             </template>
         </div>
         <div class="form-actions" v-if="ready">
-            <n-button type="primary" @click="saveCard" :loading="saving" :disabled="batchSaving">
+            <n-button type="primary" @click="saveCard" :loading="saving" :disabled="batchSaving || pathChanging">
                 {{ templateDraft ? tr('save') : $t('cardEditor.panel.saveCard') }}
                 <kbd class="keyboard-shortcut">{{ $t('cardEditor.panel.ctrlS') }}</kbd>
             </n-button>
@@ -291,12 +302,12 @@
 import { uiText } from '@/locales';
 import WatermarkControl from './WatermarkControl.vue';
 import type { WatermarkOptions } from '@/api/types';
-import { ref, computed, reactive, watch, onMounted, onUnmounted, nextTick } from 'vue';
+import { ref, computed, reactive, watch, provide, onMounted, onUnmounted, nextTick } from 'vue';
 import {
     AlbumsOutline, AddOutline, FolderOpenOutline, ImageOutline,
     WarningOutline,
     CopyOutline,
-    LanguageOutline, SaveOutline
+    LanguageOutline, SaveOutline, ArrowUndoOutline, ArrowRedoOutline
 } from '@vicons/ionicons5';
 import { useMessage } from 'naive-ui';
 import { useI18n } from 'vue-i18n';
@@ -312,23 +323,29 @@ import { concealedBack } from '@/config/encounterMini';
 import { cardTypeConfigs as cardTypeConfigsZh, cardTypeOptions as cardTypeOptionsZh, cardBackConfigs as cardBackConfigsZh, type CardTypeConfig, getDefaultBackType as getDefaultBackTypeZh } from '@/config/cardTypeConfigs';
 import { cardTypeConfigs as cardTypeConfigsEn, cardTypeOptions as cardTypeOptionsEn, cardBackConfigs as cardBackConfigsEn, getDefaultBackType as getDefaultBackTypeEn } from '@/config/cardTypeConfigsEn';
 
-import { WorkspaceService, CardService, ConfigService, LanguageConfigService, TtsScriptService, ContentPackageService } from '@/api';
+import { WorkspaceService, CardService, ConfigService, LanguageConfigService, TtsScriptService, ContentPackageService, ErrorCode } from '@/api';
+import { assertWorkspaceBinding, isWorkspaceChangedError, type WorkspaceBinding } from '@/api/workspace-request';
 import StandardExportPushModal from './StandardExportPushModal.vue';
 import { StandardExportIcon } from './icons/StandardExportIcons';
 import type { CardData, CardTranslations } from '@/api/types';
 import TtsScriptEditor from './TtsScriptEditor.vue';
 import CardTagsEditor from './CardTagsEditor.vue';
+import { CardHistory, cardHistoryKey, historyLabel, type HistoryDirection } from '@/utils/cardHistory';
 import { readPosition, remember } from '@/utils/workspaceSession';
+import { acceptSavedSnapshot, remapBaseline, remapPath, remapVersion, rewriteCardReferences } from '@/utils/workspaceDrafts';
+import type { CardDraft, PathChange } from '@/utils/workspaceDrafts';
 import { generateUpgradePowerWordScript } from '@/config/upgrade-script-generator';
 
 import { TemplateService, type TemplateSummary } from '@/api/template-service';
 import type { TemplateDraft } from '@/config/cardTemplates';
 
 interface Props {
+    workspaceBinding: WorkspaceBinding;
     templateDraft?: TemplateDraft;
     active: boolean;
     batchSaving: boolean;
-    readDraft: (path: string) => { data: CardData; original: string } | null;
+    pathChanging?: boolean;
+    readDraft: (path: string) => CardDraft | null;
     showFileTree: boolean;
     previewVisible?: boolean;
     selectedFile?: TreeOption | null;
@@ -337,6 +354,8 @@ interface Props {
 }
 
 const props = defineProps<Props>();
+const workspaceBinding = props.workspaceBinding;
+const assertWorkspace = () => assertWorkspaceBinding(workspaceBinding);
 
 const emit = defineEmits<{
     'template-saved': [item: TemplateSummary];
@@ -350,7 +369,7 @@ const emit = defineEmits<{
     'update-preview-side': [side: 'front' | 'back'];
     'update-preview-loading': [loading: boolean];
     'refresh-file-tree': [];
-    'save-to-cache': [filePath: string, data: any]; // 新增：保存到暂存
+    'save-to-cache': [filePath: string, data: CardDraft]; // 新增：保存到暂存
     'show-preview': [];
     'clear-cache': [filePath: string]; // 新增：清除暂存
     'trigger-save-all': []; // 新增：触发保存所有未保存文件
@@ -450,8 +469,8 @@ const computeCardContentHash = async (cardObj: any): Promise<string> => {
 const createSaveSnapshot = (filePath?: string | null) => {
     if (!filePath) return null;
     try {
-        const snapshot = JSON.parse(JSON.stringify(currentCardData));
-        return { filePath, snapshot };
+        const submitted = JSON.stringify(currentCardData);
+        return { filePath, submitted, snapshot: JSON.parse(submitted) };
     } catch (error) {
         console.error('创建保存快照失败:', error);
         return null;
@@ -503,7 +522,7 @@ const ensureScriptIdByBackend = async (cardObj: any): Promise<string | null> => 
 };
 
 // 表单状态
-const currentCardData = reactive({
+const currentCardData = reactive<Record<string, any> & { type: string }>({
     type: '',
     name: '',
     id: '',
@@ -512,6 +531,14 @@ const currentCardData = reactive({
     language: 'zh',
     translations: undefined as CardTranslations | undefined,
 });
+
+function replaceCardData(data: Record<string, any>) {
+    for (const key of Object.keys(currentCardData)) delete currentCardData[key];
+    Object.assign(currentCardData, {
+        ...data,
+        type: typeof data.type === 'string' ? data.type : '',
+    });
+}
 
 // 双面卡牌状态
 type CardSideKey = 'front' | 'back';
@@ -646,9 +673,12 @@ const ensureRuleMiniBack = () => {
 
 // 原始数据状态 - 用于检测修改
 const originalCardData = ref<string>('');
+// 文件字节摘要独立于编辑器归一化后的数据，不能写进卡牌或参与脏检测。
+let diskSha256 = '';
 
 const ready = ref(false);
 const loadFailed = ref(false);
+const loadingCard = computed(() => props.selectedFile?.type === 'card' && !ready.value && !loadFailed.value);
 let loadId = 0;
 let previewId = 0;
 const scrollArea = ref<HTMLElement | null>(null);
@@ -737,8 +767,90 @@ const debounceTimer = ref<number | null>(null);
 const isUserEditing = ref(false);
 const lastDataSnapshot = ref<string>('');
 
+// 以 Vue 的一次更新为单位，合并同一操作的多字段联动。
+let layoutPreviewTimer: number | null = null;
+let layoutPreviewInFlight = false;
+let layoutPreviewPending = false;
+
+const history = new CardHistory();
+const sharedRevision = ref(0);
+const historyEnabled = computed(() => props.active && ready.value && !props.pathChanging &&
+    !props.batchSaving && !saving.value && !templateDialog.value && !exportDialog.value &&
+    !standardExportOpen.value && !showJsonModal.value && !showVersionConvertDialog.value);
+const undoAvailable = ref(false);
+const redoAvailable = ref(false);
+const canUndo = computed(() => historyEnabled.value && undoAvailable.value);
+const canRedo = computed(() => historyEnabled.value && redoAvailable.value);
+const undoLabel = computed(() => historyLabel(locale.value, 'undo'));
+const redoLabel = computed(() => historyLabel(locale.value, 'redo'));
+let historyReady = false;
+let editGroup: string | undefined;
+let inputEvent: InputEvent | undefined;
+let pointerGroup = 0;
+
+function beginPointer(event: PointerEvent) {
+    history.separate();
+    inputEvent = undefined;
+    pointerGroup = (event.target as Element).closest('.art-editor .n-slider') ? event.timeStamp : 0;
+}
+
+function captureInput(event: Event) {
+    inputEvent = event as InputEvent;
+    pointerGroup = 0;
+}
+
+function updateTranslations(value?: CardTranslations, group?: string) {
+    updateCardSideData('front', 'translations', value, group ? 'translation:' + currentSide.value + ':' + group : undefined);
+}
+
+function updateHistoryControls() {
+    undoAvailable.value = history.canUndo;
+    redoAvailable.value = history.canRedo;
+}
+
+function recordHistory() {
+    if (!historyReady) return;
+    history.record(currentCardData, editGroup);
+    editGroup = undefined;
+    inputEvent = undefined;
+    updateHistoryControls();
+}
+
+function dialogActive() {
+    const dialogs = document.querySelectorAll('.n-modal, .n-drawer, [aria-modal="true"], [role="dialog"]');
+    return Array.from(dialogs).some(dialog => !scrollArea.value || !dialog.contains(scrollArea.value));
+}
+
+function stepHistory(direction: HistoryDirection) {
+    if (!historyEnabled.value || dialogActive()) return;
+    recordHistory();
+    const state = history.step(direction);
+    if (!state) return;
+    const shared = () => JSON.stringify([currentCardData.tts_config, currentCardData.tts_script, currentCardData.deck_options]);
+    const previousShared = shared();
+    replaceCardData(state);
+    if (shared() !== previousShared) sharedRevision.value++;
+    if (!isDoubleSided.value) currentSide.value = 'front';
+    if (!currentCardData.type || translationLanguage.value === currentCardData.language) translationLanguage.value = '';
+    currentCardType.value = (currentSide.value === 'back' ? currentCardData.back : currentCardData)?.type || '';
+    updateHistoryControls();
+    clearDebounceTimer();
+    syncLayoutOverrides();
+    scheduleLayoutPreview();
+}
+
+provide(cardHistoryKey, {
+    canUndo, canRedo, step: stepHistory,
+    enabled: () => historyEnabled.value && !dialogActive()
+});
+watch([currentSide, translationLanguage], () => history.separate());
+
 // 【新增】处理面数据更新的函数
-const updateCardSideData = (side: string, fieldKey: string, value: any) => {
+const updateCardSideData = (side: string, fieldKey: string, value: any, group?: string) => {
+    const typing = inputEvent && /^(insertText|insertCompositionText|deleteContentBackward|deleteContentForward)$/.test(inputEvent.inputType);
+    const inputGroup = group || (typing && fieldKey !== 'translations' ? fieldKey : undefined);
+    editGroup = inputGroup ? side + ':' + inputGroup : undefined;
+    if (fieldKey === 'picture_layout' && pointerGroup) editGroup = side + ':art:' + pointerGroup;
     if (fieldKey === 'title_fonts' && value === undefined) {
         const face = side === 'back' ? currentCardData.back : currentCardData;
         if (face) delete face.title_fonts;
@@ -809,7 +921,7 @@ const updateCardSideData = (side: string, fieldKey: string, value: any) => {
                 currentCardData.back?.type === '密钥卡' && currentCardData.back.name === currentCardData.name) {
                 currentCardData.back.name = value;
             }
-            currentCardData[fieldKey] = value;
+            currentCardData[fieldKey] = fieldKey === 'type' && typeof value !== 'string' ? '' : value;
             if (fieldKey === 'language' && isDoubleSided.value) {
                 if (!currentCardData.back) {
                     currentCardData.back = {};
@@ -827,6 +939,7 @@ const updateCardSideData = (side: string, fieldKey: string, value: any) => {
 
 // 【新增】处理面类型更新的函数
 const updateCardSideType = (side: string, newType: string) => {
+    editGroup = undefined;
     if (side === 'back') {
         if (!currentCardData.back) {
             currentCardData.back = {};
@@ -1000,6 +1113,11 @@ const triggerDebouncedPreviewUpdate = (force = false) => {
 
     // 检查是否有有效数据
     if (!hasValidCardData.value) {
+        if (ready.value) {
+            ++previewId;
+            clearPreview();
+            if (imagePreviewLoading.value) setLoading(false);
+        }
         return;
     }
 
@@ -1011,7 +1129,6 @@ const triggerDebouncedPreviewUpdate = (force = false) => {
         isUserEditing.value = false;
         const snapshot = JSON.stringify(currentCardData);
         if (snapshot === lastDataSnapshot.value) return;
-        lastDataSnapshot.value = snapshot;
         void autoGeneratePreview();
     }, 500);
 };
@@ -1093,9 +1210,6 @@ watch(currentSide, () => {
 
 // 更新TTS脚本数据
 const updateTtsScript = (ttsData: { GMNotes: string; LuaScript: string; config?: any }) => {
-    // 防止循环更新
-    if (saving.value) return;
-
     // v2：仅保存统一配置到顶层 tts_config；不再写入旧版 tts_script 字段
     if (ttsData.config) {
         currentCardData.tts_config = {
@@ -1135,7 +1249,9 @@ async function submitTemplate() {
     savingTemplate.value = true;
     templateError.value = '';
     try {
-        const result = await TemplateService.save(templateName.value.trim(), currentCardData, templateOriginal.value);
+        assertWorkspace();
+        const result = await TemplateService.save(templateName.value.trim(), currentCardData, templateOriginal.value, workspaceBinding);
+        assertWorkspace();
         templateDialog.value = false;
         message.success(tr('saved'));
         if (props.templateDraft) emit('template-saved', result);
@@ -1147,7 +1263,16 @@ async function submitTemplate() {
 }
 
 const handleKeydown = async (event: KeyboardEvent) => {
-    if (!props.active || !ready.value) return;
+    if (!props.active || !ready.value || event.isComposing || event.keyCode === 229) return;
+    const key = event.key.toLowerCase();
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === 'z' || (key === 'y' && !event.shiftKey))) {
+        if (event.defaultPrevented || !historyEnabled.value || dialogActive()) return;
+        const target = event.target;
+        if (target instanceof Element && target.closest('input, textarea, [contenteditable]:not([contenteditable="false"]), [role="textbox"]')) return;
+        event.preventDefault();
+        stepHistory(key === 'y' || event.shiftKey ? 'redo' : 'undo');
+        return;
+    }
     // Ctrl+S 保存
     if ((event.ctrlKey || event.metaKey) && event.code === 'KeyS') {
         event.preventDefault();
@@ -1177,20 +1302,37 @@ const handleKeydown = async (event: KeyboardEvent) => {
 // 保存原始数据状态
 const saveOriginalData = () => {
     originalCardData.value = JSON.stringify(currentCardData);
-    lastDataSnapshot.value = originalCardData.value;
 };
 
-// 只允许当前卡牌最后一次请求更新预览，避免慢响应覆盖新卡面。
-const autoGeneratePreview = async (endLoadingAnimation = false) => {
-    if (!ready.value || !currentCardData.type?.trim()) {
-        if (endLoadingAnimation) setLoading(false);
+const clearPreview = () => {
+    lastDataSnapshot.value = '';
+    exportPreview.value = undefined;
+    markReady.value = false;
+    emit('update-preview-image', '');
+    emit('update-preview-layout', {});
+    emit('update-preview-vector', {});
+    emit('update-layout-overrides', {});
+};
+
+// 请求序号解决乱序返回，快照比较覆盖新输入仍处于防抖等待的时间窗口。
+const autoGeneratePreview = async () => {
+    const id = ++previewId;
+    if (!ready.value) return false;
+    if (!currentCardData.type?.trim()) {
+        clearPreview();
+        if (imagePreviewLoading.value) setLoading(false);
         return false;
     }
-    const id = ++previewId;
+    const snapshot = JSON.stringify(currentCardData);
+    lastDataSnapshot.value = '';
+    const current = () => id === previewId && snapshot === JSON.stringify(currentCardData);
     try {
-        const plainCardData = JSON.parse(JSON.stringify(currentCardData)) as CardData;
-        const card = await CardService.generateCard(plainCardData, false, { ...packageContext.value, card_language: renderLanguage.value });
-        if (id !== previewId || !card?.image) return false;
+        const card = await CardService.generateCard(JSON.parse(snapshot), false, {
+            ...packageContext.value, card_language: renderLanguage.value
+        });
+        if (!current()) return false;
+        if (!card?.image) throw new Error('Missing preview image');
+        lastDataSnapshot.value = snapshot;
         if (exportDialog.value) exportPreview.value = card;
         emit('update-preview-image', card.back_image
             ? { front: card.image, back: card.back_image } : card.image);
@@ -1202,12 +1344,13 @@ const autoGeneratePreview = async (endLoadingAnimation = false) => {
             front: card.vector_preview,
             back: card.back_vector_preview
         });
-        emit('update-layout-overrides', {
-            front: Array.isArray((currentCardData as any).layout_overrides) ? (currentCardData as any).layout_overrides : [],
-            back: Array.isArray((currentCardData as any).back?.layout_overrides) ? (currentCardData as any).back.layout_overrides : []
-        });
+        syncLayoutOverrides();
         return true;
     } catch {
+        if (current()) {
+            clearPreview();
+            message.error(t('workspaceMain.editor.previewFailed'));
+        }
         return false;
     } finally {
         if (id === previewId && imagePreviewLoading.value) setLoading(false);
@@ -1221,59 +1364,81 @@ const setLoading = (state: boolean) => {
 
 const loadCardData = async () => {
     const filePath = props.selectedFile?.path;
-    if (props.selectedFile?.type !== 'card' || typeof filePath !== 'string') return;
+    if (ready.value || saving.value || props.pathChanging ||
+        props.selectedFile?.type !== 'card' || typeof filePath !== 'string') return;
+    const template = props.templateDraft;
     const id = ++loadId;
+    const current = () => id === loadId && props.selectedFile?.path === filePath && props.templateDraft === template;
     loadFailed.value = false;
+    historyReady = false;
     ready.value = false;
     setLoading(true);
     try {
-        const draft = props.readDraft(filePath);
-        const cardData = props.templateDraft ? JSON.parse(JSON.stringify(props.templateDraft.card))
-            : draft ? draft.data : JSON.parse(await WorkspaceService.getFileContent(filePath) || '{}');
-        if (id !== loadId) return;
+        assertWorkspace();
+        const draft = template ? null : props.readDraft(filePath);
+        let file: Awaited<ReturnType<typeof WorkspaceService.getFileSnapshot>> | undefined;
+        let readError: unknown;
+        if (!template) {
+            try {
+                file = await WorkspaceService.getFileSnapshot(filePath, workspaceBinding);
+                if (!file.sha256) throw new Error('Missing file version');
+            } catch (error) {
+                if (!draft || isWorkspaceChangedError(error)) throw error;
+                readError = error;
+            }
+            if (!current()) return;
+            assertWorkspace();
+        }
+        const cardData = template ? JSON.parse(JSON.stringify(template.card))
+            : draft ? draft.data : JSON.parse(file!.content || '{}');
+        const sha256 = draft?.sha256 ?? file?.sha256;
+        if (!template && !sha256) throw new Error('Missing file version');
+        const reuseHistory = !draft || (!readError && file?.sha256 === draft.sha256);
         if (!cardData || typeof cardData !== 'object' || Array.isArray(cardData)) throw new Error('Invalid card');
 
-        // 加载新数据 - 修复：确保deck_options等关键字段正确加载
-        const processedCardData = { ...cardData };
+        if (draft) {
+            // 草稿已经是表单快照。保留其字段及顺序，以接续撤销历史。
+            replaceCardData(cardData);
+        } else {
+            // 加载新数据 - 修复：确保deck_options等关键字段正确加载
+            const processedCardData = { ...cardData };
 
-        // 处理调查员属性字段的兼容性
-        if (processedCardData.type === '调查员' && processedCardData.attribute !== undefined && !Array.isArray(processedCardData.attribute)) {
-            // 如果attribute是单个值，转换为数组格式（向后兼容）
-            const oldValue = processedCardData.attribute;
-            processedCardData.attribute = [oldValue, undefined, undefined, undefined]; // 意志、智力、战力、敏捷
-            console.log('🔄 转换调查员属性为现代数组格式:', processedCardData.attribute);
-        }
+            // 处理调查员属性字段的兼容性
+            if (processedCardData.type === '调查员' && processedCardData.attribute !== undefined && !Array.isArray(processedCardData.attribute)) {
+                // 如果attribute是单个值，转换为数组格式（向后兼容）
+                const oldValue = processedCardData.attribute;
+                processedCardData.attribute = [oldValue, undefined, undefined, undefined]; // 意志、智力、战力、敏捷
+                console.log('🔄 转换调查员属性为现代数组格式:', processedCardData.attribute);
+            }
 
-        Object.assign(currentCardData, {
-            type: '',
-            name: '',
-            id: '',
-            created_at: '',
-            version: '1.0',
-            language: 'zh', // 新增：默认语言
-            ...processedCardData
-        });
+            replaceCardData({
+                type: '',
+                name: '',
+                id: '',
+                created_at: '',
+                version: '1.0',
+                language: 'zh', // 新增：默认语言
+                ...processedCardData
+            });
 
-        if (currentCardData.deck_options === undefined) currentCardData.deck_options = [];
+            if (currentCardData.deck_options === undefined) currentCardData.deck_options = [];
 
-        // 设置新的卡牌类型 - 确保在数据加载后设置
-        currentCardType.value = cardData.type || '';
-        console.log('📋 加载卡牌类型设置:', currentCardType.value, '原始数据:', cardData.type);
-
-        // 如果是双面卡牌，确保背面数据结构完整
-        if (cardData.version === '2.0') {
-            const back = currentCardData.back ??= {};
-            if (!back.language) back.language = cardData.language || 'zh';
-            if (!back.type?.trim() && cardData.type === '密钥卡') initKeyBack();
-            if (!back.type?.trim()) {
-                const defaults = getDefaultBackType(cardData.type || '');
-                if (defaults) {
-                    back.type = defaults.type;
-                    if (defaults.type === '遭遇小卡') Object.assign(back, concealedBack(cardData.language));
-                    if (defaults.is_back !== undefined) back.is_back = defaults.is_back;
+            // 如果是双面卡牌，确保背面数据结构完整
+            if (isDoubleSided.value) {
+                const back = currentCardData.back ??= {};
+                if (!back.language) back.language = cardData.language || 'zh';
+                if (!back.type?.trim() && currentCardData.type === '密钥卡') initKeyBack();
+                if (!back.type?.trim()) {
+                    const defaults = getDefaultBackType(currentCardData.type);
+                    if (defaults) {
+                        back.type = defaults.type;
+                        if (defaults.type === '遭遇小卡') Object.assign(back, concealedBack(cardData.language));
+                        if (defaults.is_back !== undefined) back.is_back = defaults.is_back;
+                    }
                 }
             }
         }
+        currentCardType.value = currentCardData.type;
 
         const view = readPosition();
         if (!props.templateDraft && view?.file === filePath) {
@@ -1285,26 +1450,60 @@ const loadCardData = async () => {
                 translationLanguage.value = view.translation;
             }
         }
-        ready.value = true;
+        originalCardData.value = draft?.original ?? JSON.stringify(currentCardData);
+        diskSha256 = sha256 ?? '';
         await nextTick();
-        if (id !== loadId) return;
-        if (draft) {
-            originalCardData.value = draft.original;
-            lastDataSnapshot.value = JSON.stringify(currentCardData);
-            emit('clear-cache', filePath);
-        } else {
-            saveOriginalData();
+        if (!current()) return;
+        assertWorkspace();
+        if (draft) emit('clear-cache', filePath);
+        else saveOriginalData();
+        historyReady = true;
+        history.open(filePath, diskSha256, currentCardData, reuseHistory);
+        ready.value = true;
+        if (!reuseHistory) {
+            if (readError instanceof Error && (!('status' in readError) || readError.status !== 404)) {
+                message.error(t('cardEditor.panel.loadCardDataFailed'));
+            } else {
+                message.error(t('workspaceMain.editor.versionConflict', { path: filePath }));
+            }
         }
+        updateHistoryControls();
         clearDebounceTimer();
-        void autoGeneratePreview(true);
+        syncLayoutOverrides();
+        void autoGeneratePreview();
     } catch (error) {
-        if (id !== loadId) return;
+        if (!current()) return;
         ready.value = false;
         loadFailed.value = true;
         setLoading(false);
+        if (isWorkspaceChangedError(error)) message.error(error.message);
         console.warn('加载卡牌失败', error);
     }
 };
+
+// 单卡和批量保存共享相同的元数据生成、路径保护与写入逻辑。
+async function persistSnapshot(path: string, snapshot: any, expectedSha256: string) {
+    if (!expectedSha256) throw new Error('Missing file version');
+    assertWorkspace();
+    await ensureScriptIdByBackend(snapshot);
+    assertWorkspace();
+    try {
+        snapshot.content_hash = await computeCardContentHash(snapshot);
+    } catch (error) {
+        console.warn('计算卡牌内容哈希失败，将继续保存:', error);
+    }
+    assertWorkspace();
+    const saved = await WorkspaceService.saveFileContent(path, JSON.stringify(snapshot, null, 2), true, expectedSha256, workspaceBinding);
+    assertWorkspace();
+    if (!saved) throw new Error('Missing saved file version');
+    return saved;
+}
+
+function showVersionConflict(error: unknown, path: string) {
+    if (!(error instanceof Error) || !('code' in error) || error.code !== ErrorCode.FILE_VERSION_CONFLICT) return false;
+    message.error(t('workspaceMain.editor.versionConflict', { path }));
+    return true;
+}
 
 // 修改 saveCard 方法
 const saveCard = async () => {
@@ -1312,12 +1511,12 @@ const saveCard = async () => {
         openTemplateDialog(false);
         return false;
     }
-    if (!ready.value) return false;
+    if (!ready.value || props.pathChanging) return false;
     const fileToSave = props.selectedFile;
     const frozenPath = fileToSave?.path;
     const frozenLabel = fileToSave?.label;
 
-    if (!frozenPath) {
+    if (typeof frozenPath !== 'string' || !frozenPath) {
         message.warning(t('cardEditor.panel.noFileSelected'));
         return false;
     }
@@ -1327,15 +1526,19 @@ const saveCard = async () => {
         return false;
     }
 
-    // 记录保存前的状态签名，用于检测保存过程中是否有进一步修改
-    const stateBeforeSave = JSON.stringify(currentCardData);
+    recordHistory();
+    history.separate();
     const snapshotResult = createSaveSnapshot(frozenPath);
     if (!snapshotResult) {
         message.error(t('cardEditor.panel.saveCardFailed'));
         return false;
     }
 
-    let snapshotData: any | null = snapshotResult.snapshot;
+    const { submitted, snapshot: snapshotData } = snapshotResult;
+    const metadata = {
+        tts_config: JSON.stringify(snapshotData.tts_config),
+        tts_script: JSON.stringify(snapshotData.tts_script)
+    };
 
     try {
         saving.value = true;
@@ -1344,44 +1547,25 @@ const saveCard = async () => {
             void autoGeneratePreview();
         }
 
-        // 保存前生成 GMNotes，确保脚本 ID 持久化（仅操作快照，避免污染实时表单数据）
-        await ensureScriptIdByBackend(snapshotData);
-
-        // 在保存前计算并写入内容哈希（排除 content_hash 自身）
-        try {
-            const hash = await computeCardContentHash(snapshotData);
-            snapshotData.content_hash = hash;
-        } catch (e) {
-            console.warn('计算卡牌内容哈希失败，将继续保存:', e);
-        }
-
-        // 保存JSON文件（使用冻结路径与快照数据）
-        const jsonContent = JSON.stringify(snapshotData, null, 2);
-        await WorkspaceService.saveFileContent(snapshotResult.filePath, jsonContent);
-
-        // 【新增】保存成功后清除暂存（按冻结路径）
+        const savedVersion = await persistSnapshot(snapshotResult.filePath, snapshotData, diskSha256);
+        assertWorkspace();
+        diskSha256 = savedVersion;
+        // 即使保存期间用户又改回旧值，磁盘基线也必须指向本次实际写入的快照。
+        recordHistory();
+        originalCardData.value = acceptSavedSnapshot(currentCardData, submitted, metadata, snapshotData);
+        if (snapshotData.content_hash !== undefined) currentCardData.content_hash = snapshotData.content_hash;
+        history.saved(frozenPath, diskSha256, JSON.parse(submitted), snapshotData);
+        updateHistoryControls();
         emit('clear-cache', snapshotResult.filePath);
-
-        // 若保存期间用户未再修改，则同步关键字段并更新“已保存”状态
-        const stateAfterSave = JSON.stringify(currentCardData);
-        if (stateAfterSave === stateBeforeSave) {
-            if (snapshotData.tts_config !== undefined) {
-                (currentCardData as any).tts_config = JSON.parse(JSON.stringify(snapshotData.tts_config));
-            }
-            if (snapshotData.content_hash !== undefined) {
-                (currentCardData as any).content_hash = snapshotData.content_hash;
-            }
-            saveOriginalData();
-        }
 
         message.success(frozenLabel ? `${frozenLabel} ${t('cardEditor.panel.cardSavedSuccessfully')}` : t('cardEditor.panel.cardSavedSuccessfully'));
         return true;
     } catch (error) {
         console.error('保存卡牌失败:', error);
-        message.error(t('cardEditor.panel.saveCardFailed'));
+        if (isWorkspaceChangedError(error)) message.error(error.message);
+        else if (!showVersionConflict(error, frozenPath)) message.error(t('cardEditor.panel.saveCardFailed'));
         return false;
     } finally {
-        snapshotData = null; // 显式清理快照引用，便于 GC
         saving.value = false;
     }
 };
@@ -1469,7 +1653,6 @@ const previewCard = async () => {
         const ok = await autoGeneratePreview();
         if (id !== loadId) return;
         if (ok) emit('show-preview');
-        else message.error(t('workspaceMain.editor.previewFailed'));
     } catch (error) {
         console.error('预览卡图失败:', error);
     } finally {
@@ -1572,7 +1755,7 @@ const resetForm = () => {
     }
 
     currentCardType.value = '';
-    emit('update-preview-image', '');
+    clearPreview();
     message.info(t('cardEditor.panel.formReset'));
 };
 
@@ -1660,7 +1843,7 @@ watch(translationLanguage, () => {
 watch(activePackagePath, () => { void autoGeneratePreview(); });
 const cardPackages = ref<Array<{ path: string; name: string }>>([]);
 watch(
-    [() => props.selectedFile, () => props.active],
+    [() => props.selectedFile, () => props.active, currentCardKey],
     async ([file, active], _, onCleanup) => {
         cardPackages.value = [];
         activePackagePath.value = '';
@@ -1681,10 +1864,20 @@ watch(
 );
 
 // 只暂存成功读入且确实改动过的文件。保留磁盘基线，以便回到该卡时仍能判断修改状态。
-watch(() => props.selectedFile, async (file, oldFile) => {
+watch([() => props.selectedFile, () => props.selectedFile?.path], async ([file], [oldFile]) => {
+    if (file === oldFile && ready.value) return;
+    if (ready.value) recordHistory();
+    historyReady = false;
+    editGroup = undefined;
+    pointerGroup = 0;
+    history.separate();
+    if (layoutPreviewTimer !== null) clearTimeout(layoutPreviewTimer);
+    layoutPreviewTimer = null;
+    layoutPreviewPending = false;
+    emit('update-layout-rendering', false);
     if (ready.value && oldFile?.type === 'card' && typeof oldFile.path === 'string' &&
         originalCardData.value !== JSON.stringify(currentCardData)) {
-        emit('save-to-cache', oldFile.path, { data: currentCardData, original: originalCardData.value });
+        emit('save-to-cache', oldFile.path, { data: currentCardData, original: originalCardData.value, sha256: diskSha256 });
     }
     ++loadId;
     ++previewId;
@@ -1694,7 +1887,7 @@ watch(() => props.selectedFile, async (file, oldFile) => {
     textKeys.value = {front: '', back: ''};
     currentSide.value = 'front';
     clearFormData();
-    emit('update-preview-image', '');
+    clearPreview();
     setLoading(false);
     if (scrollArea.value) scrollArea.value.scrollTop = 0;
     if (file?.type !== 'card') return;
@@ -1706,7 +1899,8 @@ watch(() => props.selectedFile, async (file, oldFile) => {
 // 监听卡牌数据变化，触发防抖预览更新
 watch(() => currentCardData, () => {
     // 只在用户编辑时触发防抖更新，避免初始加载时触发
-    if (ready.value && !saving.value && props.selectedFile) {
+    if (ready.value && props.selectedFile) {
+        recordHistory();
         triggerDebouncedPreviewUpdate();
     }
 }, { deep: true });
@@ -1724,7 +1918,7 @@ const setSideFromExternal = (side: 'front' | 'back') => {
 };
 
 // 【新增】保存所有未保存的文件
-const saveAllUnsaved = async (unsavedPaths: string[], cacheMap: Map<string, any>) => {
+const saveAllUnsaved = async (unsavedPaths: string[], cacheMap: Map<string, CardDraft>) => {
     if (unsavedPaths.length === 0) {
         message.info(t('cardEditor.panel.noUnsavedFiles'));
         return;
@@ -1737,47 +1931,27 @@ const saveAllUnsaved = async (unsavedPaths: string[], cacheMap: Map<string, any>
 
     for (const filePath of unsavedPaths) {
         try {
-            const cachedData = cacheMap.get(filePath)?.data;
-            if (!cachedData) {
+            const draft = cacheMap.get(filePath);
+            if (!draft) {
                 console.warn(`⚠️ 文件 ${filePath} 没有暂存数据，跳过`);
                 continue;
             }
 
-            // 冻结路径并为本次保存创建快照，避免保存过程被后续修改污染
-            const frozenPath = filePath;
-            let snapshot: any | null = null;
-            try {
-                snapshot = JSON.parse(JSON.stringify(cachedData));
-            } catch (e) {
-                console.error('创建批量保存快照失败:', e);
-                failCount++;
-                continue;
-            }
-
-            // 保存前生成 GMNotes，确保脚本 ID 持久化
-            await ensureScriptIdByBackend(snapshot);
-
-            // 在保存前计算并写入内容哈希（排除 content_hash 自身）
-            try {
-                const hash = await computeCardContentHash(snapshot);
-                (snapshot as any).content_hash = hash;
-            } catch (e) {
-                console.warn('计算卡牌内容哈希失败（批量保存）:', e);
-            }
-
-            // 直接保存JSON文件（不需要生成预览）
-            const jsonContent = JSON.stringify(snapshot, null, 2);
-            await WorkspaceService.saveFileContent(frozenPath, jsonContent);
-
-            // 清除暂存
-            emit('clear-cache', frozenPath);
-
-            snapshot = null; // 显式清理，便于 GC
+            const snapshot = JSON.parse(JSON.stringify(draft.data));
+            const sha256 = await persistSnapshot(filePath, snapshot, draft.sha256);
+            assertWorkspace();
+            history.saved(filePath, sha256, draft.data, snapshot);
+            emit('clear-cache', filePath);
 
             successCount++;
-            console.log(`✅ 保存成功: ${frozenPath}`);
+            console.log(`✅ 保存成功: ${filePath}`);
         } catch (error) {
             console.error(`❌ 保存失败: ${filePath}`, error);
+            if (isWorkspaceChangedError(error)) {
+                message.error(error.message);
+                return false;
+            }
+            showVersionConflict(error, filePath);
             failCount++;
         }
     }
@@ -1794,10 +1968,6 @@ const saveAllUnsaved = async (unsavedPaths: string[], cacheMap: Map<string, any>
         message.error(t('cardEditor.panel.saveAllFailed'));
     }
 };
-
-let layoutPreviewTimer: number | null = null;
-let layoutPreviewInFlight = false;
-let layoutPreviewPending = false;
 
 const flushLayoutPreview = async () => {
     if (layoutPreviewInFlight) {
@@ -1828,7 +1998,9 @@ const scheduleLayoutPreview = () => {
     }, 120);
 };
 
-const setLayoutOverrides = (side: 'front' | 'back', overrides: any[]) => {
+const setLayoutOverrides = (side: 'front' | 'back', overrides: any[], group?: string) => {
+    if (!ready.value || props.pathChanging) return;
+    editGroup = group ? 'layout:' + side + ':' + group : undefined;
     const clean = Array.isArray(overrides) ? overrides : [];
     if (side === 'back') {
         if (!currentCardData.back || typeof currentCardData.back !== 'object') {
@@ -1849,19 +2021,41 @@ const setLayoutOverrides = (side: 'front' | 'back', overrides: any[]) => {
     // 同步快照并取消通用 500ms 防抖，避免重复发两次请求
     lastDataSnapshot.value = JSON.stringify(currentCardData);
     clearDebounceTimer();
-    emit('update-layout-overrides', {
-        front: Array.isArray((currentCardData as any).layout_overrides) ? (currentCardData as any).layout_overrides : [],
-        back: Array.isArray((currentCardData as any).back?.layout_overrides) ? (currentCardData as any).back.layout_overrides : []
-    });
+    syncLayoutOverrides();
     scheduleLayoutPreview();
 };
+
+function syncLayoutOverrides() {
+    emit('update-layout-overrides', {
+        front: Array.isArray(currentCardData.layout_overrides) ? currentCardData.layout_overrides : [],
+        back: Array.isArray(currentCardData.back?.layout_overrides) ? currentCardData.back.layout_overrides : []
+    });
+}
+
+// 路径变更也会重写其它卡牌上的签名卡和绑定卡引用。
+function remapCardPaths(change: PathChange) {
+    if (ready.value) recordHistory();
+    history.remap(change);
+    updateHistoryControls();
+    const groups: typeof activeFieldGroupMap.value = {};
+    for (const [key, group] of Object.entries(activeFieldGroupMap.value)) {
+        const path = remapPath(key, change);
+        if (path) groups[path] = group;
+    }
+    activeFieldGroupMap.value = groups;
+    if (!ready.value || !change.to) return;
+    const path = remapPath(currentCardKey.value, change);
+    if (path) diskSha256 = remapVersion(path, diskSha256, change);
+    originalCardData.value = remapBaseline(originalCardData.value, change);
+    rewriteCardReferences(currentCardData, change);
+}
 
 // 导出方法供父组件调用
 defineExpose({
     setSideFromExternal, canFlip,
     setLayoutOverrides,
-    saveCard, hasUnsavedChanges, saving, loadFailed,
-    saveAllUnsaved,
+    saveCard, hasUnsavedChanges, saving, loadingCard, loadFailed,
+    saveAllUnsaved, remapCardPaths,
     loadCardData // 暴露loadCardData方法供父组件调用
 });
 
@@ -1870,6 +2064,7 @@ onUnmounted(() => {
     ++loadId;
     ++previewId;
     document.removeEventListener('keydown', handleKeydown);
+    if (layoutPreviewTimer !== null) clearTimeout(layoutPreviewTimer);
     clearDebounceTimer();
 });
 </script>
@@ -1916,6 +2111,8 @@ onUnmounted(() => {
     gap: 8px;
 }
 .editor-tools :deep(.n-button) { height: var(--h-ctl-sm); }
+.history-tools :deep(.n-button) { padding-inline: 7px; }
+.history-tools :deep(.n-button__icon) { margin-right: 0; }
 .pane-header:empty { display: none; }
 @media (max-width: 1080px) {
     .editor-tools { gap: 5px; }

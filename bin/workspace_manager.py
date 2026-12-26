@@ -1,16 +1,19 @@
 import base64
+import errno
 import hashlib
 import io
 import json
 import mimetypes
 import os
 import re
+import stat
 import sys
 import tempfile
 from pathlib import Path
 import threading
 import time
 import traceback
+from functools import wraps
 from typing import List, Dict, Any, Optional, Union, Tuple, TYPE_CHECKING
 from concurrent.futures import ThreadPoolExecutor
 from queue import Queue
@@ -36,6 +39,22 @@ try:
 except ImportError:
     CARD_GENERATION_AVAILABLE = False
     print("警告: 无法导入卡牌生成模块，卡牌生成功能将不可用")
+
+
+# 同一进程中多个 WorkspaceManager 实例也可能操作相同目录。
+_workspace_mutation_lock = threading.RLock()
+
+
+class WorkspaceFileConflict(Exception):
+    """磁盘内容已不同于编辑器读取的版本。"""
+
+
+def _serialize_workspace_mutation(method):
+    @wraps(method)
+    def locked(*args, **kwargs):
+        with _workspace_mutation_lock:
+            return method(*args, **kwargs)
+    return locked
 
 
 # === 新增: 分层扫描架构核心类 ===
@@ -927,6 +946,13 @@ class WorkspaceManager:
         except ValueError:
             return False
 
+    def _resolve_write_path(self, path: str) -> Path:
+        """跟随工作区内的软链接，拒绝通过目录或文件链接写到工作区外。"""
+        root = Path(self.workspace_path).resolve()
+        target = Path(path).resolve()
+        target.relative_to(root)
+        return target
+
     def _get_file_type(self, file_path: str) -> str:
         """根据文件扩展名确定文件类型"""
         ext = os.path.splitext(file_path)[1].lower()
@@ -1123,6 +1149,7 @@ class WorkspaceManager:
             logger_manager.exception(f"创建目录失败: {e}")
             return False
 
+    @_serialize_workspace_mutation
     def create_file(self, file_name: str, content: str = "", parent_path: Optional[str] = None) -> bool:
         """创建文件"""
         try:
@@ -1203,7 +1230,8 @@ class WorkspaceManager:
                     hit = True
         return hit
 
-    def replace_card_path_refs(self, old_rel: str, new_rel: str) -> int:
+    @_serialize_workspace_mutation
+    def replace_card_path_refs(self, old_rel: str, new_rel: str, *, changes=None) -> int:
         """文件/目录移动后，把所有 .card 里指向 old_rel 的引用改成 new_rel，返回改动的卡牌数"""
         if not old_rel or not new_rel or old_rel == new_rel:
             return 0
@@ -1215,19 +1243,26 @@ class WorkspaceManager:
                     continue
                 abs_path = os.path.join(root, fn)
                 try:
-                    with open(abs_path, 'r', encoding='utf-8') as f:
-                        data = json.load(f)
+                    original = Path(abs_path).read_bytes()
+                    data = json.loads(original.decode('utf-8'))
                 except Exception:
                     continue
                 if not self._rewrite_path_refs_in_obj(data, old_rel, new_rel):
                     continue
                 try:
-                    with open(abs_path, 'w', encoding='utf-8') as f:
-                        json.dump(data, f, ensure_ascii=False, indent=1)
-                    self._remove_from_cache(self._get_relative_path(abs_path))
-                    changed += 1
+                    content = json.dumps(data, ensure_ascii=False, indent=1)
+                    before = hashlib.sha256(original).hexdigest()
+                    if self.save_file_content(abs_path, content, require_existing=True,
+                                              expected_sha256=before):
+                        changed += 1
+                        if changes is not None:
+                            changes.append({
+                                'path': self._get_relative_path(abs_path).replace('\\', '/'),
+                                'before_sha256': before,
+                                'sha256': hashlib.sha256(content.encode('utf-8')).hexdigest(),
+                            })
                 except Exception as e:
-                    print(f"改写路径引用失败 {abs_path}: {e}")
+                    logger_manager.error(f"改写路径引用失败 {abs_path}: {e}")
         return changed
 
     def repair_workspace_path_refs(self, overrides=None) -> Dict[str, Any]:
@@ -1376,33 +1411,55 @@ class WorkspaceManager:
                 replace(path, original)
             raise
 
-    def rename_item(self, old_path: str, new_name: str) -> bool:
+    @_serialize_workspace_mutation
+    def rename_item(self, old_path: str, new_name: str, *, changes=None) -> bool:
         """重命名文件或目录"""
         try:
+            # 文件树只支持在原目录内改名，扩展名可以随文件名一起修改。
+            if (not isinstance(new_name, str) or not new_name or new_name != new_name.strip()
+                    or new_name.endswith('.') or re.search(r'[<>:"/\\|?*\x00-\x1f]', new_name)):
+                return False
             # 确保路径在工作目录内
             if not self._is_path_in_workspace(old_path):
                 return False
 
             abs_old_path = self._get_absolute_path(old_path)
-            if not os.path.exists(abs_old_path):
+            if abs_old_path == self.workspace_path or not os.path.exists(abs_old_path):
                 return False
 
             parent_dir = os.path.dirname(abs_old_path)
+            self._resolve_write_path(parent_dir)
             new_path = os.path.join(parent_dir, new_name)
             new_relative_path = self._get_relative_path(new_path)
 
-            if os.path.exists(new_path):
+            if os.path.lexists(new_path):
                 return False  # 目标名称已存在
 
             is_dir = os.path.isdir(abs_old_path)
             os.rename(abs_old_path, new_path)
-            if is_dir or old_path.lower().endswith('.card'):
-                try:
-                    self._update_pack_paths(self._get_relative_path(abs_old_path), new_relative_path)
-                except Exception:
-                    os.rename(new_path, abs_old_path)
-                    raise
+        except Exception as e:
+            logger_manager.error(f"重命名失败: {e}")
+            return False
 
+        old_relative_path = self._get_relative_path(abs_old_path)
+        if is_dir or old_relative_path.lower().endswith('.card'):
+            try:
+                self._update_pack_paths(old_relative_path, new_relative_path)
+            except Exception as e:
+                try:
+                    if os.path.lexists(abs_old_path):
+                        raise FileExistsError(abs_old_path)
+                    os.rename(new_path, abs_old_path)
+                except Exception as rollback_error:
+                    logger_manager.error(f"内容包更新失败: {e}，改名回滚失败: {rollback_error}")
+                    if not os.path.lexists(new_path):
+                        return False
+                else:
+                    logger_manager.error(f"内容包更新失败，已回滚改名: {e}")
+                    return False
+
+        # 改名已生效，后续维护失败时仍须让编辑器迁移草稿。
+        try:
             # 处理缓存更新
             if not is_dir:
                 # 重命名文件
@@ -1416,19 +1473,16 @@ class WorkspaceManager:
                 # 重命名目录，需要处理目录下所有卡牌文件的缓存
                 self._rename_directory_in_cache(abs_old_path, new_relative_path)
 
-            # 移动/重命名后，自动把其它卡牌里指向旧路径的引用改过来
-            try:
-                n = self.replace_card_path_refs(old_path, new_relative_path)
-                if n:
-                    print(f"已更新 {n} 张卡牌里的路径引用（{old_path} -> {new_relative_path}）")
-            except Exception as e:
-                print(f"更新路径引用失败（不影响重命名本身）: {e}")
-            return True
-
         except Exception as e:
-            print(f"重命名失败: {e}")
-            return False
+            logger_manager.error(f"改名后更新缓存失败: {e}")
+        try:
+            self.replace_card_path_refs(old_relative_path.replace('\\', '/'),
+                                        new_relative_path.replace('\\', '/'), changes=changes)
+        except Exception as e:
+            logger_manager.error(f"改名后更新路径引用失败: {e}")
+        return True
 
+    @_serialize_workspace_mutation
     def delete_item(self, item_path: str) -> bool:
         """删除文件或目录"""
         try:
@@ -1457,8 +1511,8 @@ class WorkspaceManager:
             print(f"删除失败: {e}")
             return False
 
-    def get_file_content(self, file_path: str) -> Optional[str]:
-        """获取文本文件内容"""
+    def get_file_content(self, file_path: str, *, with_sha256: bool = False) -> Optional[Union[str, Tuple[str, str]]]:
+        """读取文本。请求版本时，摘要取自同一次读取的原始字节。"""
         try:
             # 确保路径在工作目录内
             if not self._is_path_in_workspace(file_path):
@@ -1475,14 +1529,17 @@ class WorkspaceManager:
                 return None
 
             # 尝试以不同编码读取文件
+            raw = Path(abs_file_path).read_bytes()
             encodings = ['utf-8', 'utf-8-sig', 'gbk', 'gb2312']
             last_error = None
 
             for encoding in encodings:
                 try:
-                    with open(abs_file_path, 'r', encoding=encoding) as f:
+                    with io.TextIOWrapper(io.BytesIO(raw), encoding=encoding) as f:
                         content = f.read()
                     print(f"使用 {encoding} 编码成功读取文件")
+                    if with_sha256:
+                        return content, hashlib.sha256(raw).hexdigest()
                     return content
                 except UnicodeDecodeError as e:
                     last_error = e
@@ -1576,41 +1633,102 @@ class WorkspaceManager:
             print(f"获取文件信息失败: {e}")
             return None
 
-    def save_file_content(self, file_path: str, content: str) -> bool:
-        """保存文件内容"""
+    @staticmethod
+    def _publish_new_file(staged: Path, target: Path, content: bytes) -> None:
+        """首次创建时独占目标。无硬链接支持的文件系统沿用独占写入。"""
         try:
-            # 确保路径在工作目录内
-            if not self._is_path_in_workspace(file_path):
-                logger_manager.error(f"路径不在工作目录内: {file_path}")
-                return False
+            os.link(staged, target)
+            return
+        except NotImplementedError:
+            pass
+        except OSError as e:
+            if e.errno not in (errno.EPERM, errno.EACCES, errno.ENOTSUP, errno.ENOSYS, errno.EXDEV, errno.EINVAL):
+                raise
 
-            abs_file_path = self._get_absolute_path(file_path)
-            logger_manager.info(f"保存文件内容: {abs_file_path}")
+        created = None
+        try:
+            with target.open('xb') as output:
+                created = os.fstat(output.fileno())
+                output.write(content)
+                output.flush()
+                os.fsync(output.fileno())
+        except OSError:
+            if created is not None and target.exists() and os.path.samestat(created, target.stat()):
+                target.unlink()
+            raise
 
-            # 确保父目录存在
-            parent_dir = os.path.dirname(abs_file_path)
-            os.makedirs(parent_dir, exist_ok=True)
+    def _write_file_atomically(self, path: str, content: bytes, require_existing: bool,
+                               expected_sha256: Optional[str]) -> None:
+        target = self._resolve_write_path(path)
+        try:
+            # 先确认原文件允许写入，避免通过目录替换绕过只读权限。
+            with target.open('r+b') as original:
+                previous = os.fstat(original.fileno())
+                if not stat.S_ISREG(previous.st_mode):
+                    raise OSError('目标不是普通文件')
+                if expected_sha256 is not None and hashlib.sha256(original.read()).hexdigest() != expected_sha256:
+                    raise WorkspaceFileConflict('文件已被修改')
+        except FileNotFoundError:
+            if expected_sha256 is not None:
+                raise WorkspaceFileConflict('文件已被删除或改名') from None
+            if require_existing:
+                raise
+            target.parent.mkdir(parents=True, exist_ok=True)
+            previous = None
 
-            # ✅ 添加详细的错误日志
+        # 私有暂存目录与目标同一文件系统，首次创建沿用原有 umask。
+        with tempfile.TemporaryDirectory(dir=target.parent, prefix='.save-') as directory:
+            staged = Path(directory, 'content')
+            with staged.open('xb') as output:
+                output.write(content)
+                output.flush()
+                if previous is not None:
+                    current = os.fstat(output.fileno())
+                    if hasattr(os, 'chown') and (current.st_uid, current.st_gid) != (previous.st_uid, previous.st_gid):
+                        os.chown(staged, previous.st_uid, previous.st_gid)
+                    staged.chmod(stat.S_IMODE(previous.st_mode))
+                os.fsync(output.fileno())
+
+            if self._resolve_write_path(path) != target:
+                raise WorkspaceFileConflict('文件链接已改变')
+            if previous is None:
+                # 首次创建不能覆盖暂存期间出现的同名文件。
+                self._publish_new_file(staged, target, content)
+                return
+
             try:
-                with open(abs_file_path, 'w', encoding='utf-8') as f:
-                    f.write(content)
-                logger_manager.info(f"文件内容保存成功: {abs_file_path}")
+                current = target.stat()
+            except FileNotFoundError:
+                raise WorkspaceFileConflict('文件已被删除或改名') from None
+            if (not os.path.samestat(previous, current)
+                    or previous.st_mtime_ns != current.st_mtime_ns
+                    or previous.st_ctime_ns != current.st_ctime_ns
+                    or previous.st_size != current.st_size):
+                raise WorkspaceFileConflict('文件已被修改')
+            os.replace(staged, target)
 
-                # 如果是卡牌文件，更新缓存
-                if file_path.endswith('.card'):
-                    self._remove_from_cache(file_path)  # 移除旧缓存，下次会重新读取
-
-                return True
-            except PermissionError as e:
-                logger_manager.error(f"权限错误: {e}")
-                logger_manager.error(f"文件路径: {abs_file_path}")
-                logger_manager.error("请确保应用有写入权限")
+    @_serialize_workspace_mutation
+    def save_file_content(self, file_path: str, content: str, *, require_existing: bool = False,
+                          expected_sha256: Optional[str] = None) -> bool:
+        """保存 UTF-8 文本。提交了版本的调用方通过 WorkspaceFileConflict 处理冲突。"""
+        try:
+            if not self._is_path_in_workspace(file_path):
                 return False
-
-        except Exception as e:
-            logger_manager.exception(f"保存文件内容失败: {e}")
+            abs_path = self._get_absolute_path(file_path)
+            self._write_file_atomically(abs_path, content.encode('utf-8'), require_existing, expected_sha256)
+        except WorkspaceFileConflict:
+            if expected_sha256 is not None:
+                raise
             return False
+        except FileNotFoundError:
+            return False
+        except Exception as e:
+            logger_manager.error(f"保存文件内容失败: {e}")
+            return False
+
+        if abs_path.lower().endswith('.card'):
+            self._remove_from_cache(abs_path)
+        return True
 
     def get_card_base64(self, json_data: Dict[str, Any], field: str = 'picture_base64') -> Union[
         str, Image.Image, None]:
@@ -1689,7 +1807,8 @@ class WorkspaceManager:
 
         return cropped_image
 
-    def generate_card_image(self, json_data: Dict[str, Any], silence=False, skip_svg_icons: bool = False):
+    def generate_card_image(self, json_data: Dict[str, Any], silence=False, skip_svg_icons: bool = False,
+                            *, for_preview: bool = False):
         """
         生成卡图
 
@@ -1790,63 +1909,10 @@ class WorkspaceManager:
                         picture_path=self.get_card_base64(json_data)
                     )
 
-                icons = IconStore(self)
-                encounter, layout = icons.load('encounter', json_data)
-                if encounter:
-                    has_svg = isinstance(getattr(encounter, 'info', None), dict) and bool(encounter.info.get('svg_source'))
-                    if not (skip_svg_icons and has_svg):
-                        card.set_encounter_icon(encounter, layout=layout, encounter_group=json_data.get('encounter_group'))
-
-                # 画页脚（保持在 card_lock 内，防止并发线程 silence=True 时误伤页脚文字）
-                illustrator = ""
-                footer_copyright = ""
-                encounter_group_number = ""
-                card_number = ""
-                if not silence:
-                    illustrator = json_data.get('illustrator', '')
-                    footer_copyright = json_data.get('footer_copyright', '')
-                    if (footer_copyright and footer_copyright == '') or not footer_copyright:
-                        footer_copyright = self.config.get('footer_copyright', '')
-
-                    encounter_group_number = json_data.get('encounter_group_number', '')
-                    card_number = json_data.get('card_number', '')
-                # 两种小卡均无标准页脚区。
-                if card_type not in ('调查员小卡', '遭遇小卡') and not card_type.startswith('异画-') and not json_data.get('hide_footer'):
-                    # 画图标
-                    footer_icon_font_value = json_data.get('footer_icon_font', '') or None
-                    footer_icon, footer_layout, pack = icons.load_with_symbol('footer', json_data)
-                    if skip_svg_icons and footer_icon is not None and isinstance(getattr(footer_icon, 'info', None), dict) and footer_icon.info.get('svg_source'):
-                        footer_icon = None
-
-                    footer_effects = None
-                    footer_opacity = None
-                    footer_font_color = None
-                    if card_type == '调查员':
-                        footer_style = json_data.get('investigator_footer_type', 'normal')
-                        if footer_style == 'big-art':
-                            footer_effects = [
-                                {"type": "glow", "size": 8, "spread": 22, "opacity": 36, "color": (3, 0, 0)},
-                                {"type": "stroke", "size": 2, "opacity": 63, "color": (165, 157, 153)}
-                            ]
-                            footer_opacity = 75
-                            footer_font_color = (3, 0, 0)
-
-                    card.set_footer_information(
-                        illustrator,
-                        footer_copyright,
-                        encounter_group_number,
-                        card_number,
-                        footer_icon=footer_icon if not footer_icon_font_value else None,
-                        footer_icon_font=footer_icon_font_value if footer_icon_font_value else None,
-                        footer_icon_layout=footer_layout,
-                        footer_pack=pack,
-                        footer_effects=footer_effects,
-                        footer_opacity=footer_opacity,
-                        footer_font_color=footer_font_color
-                    )
+                self._draw_card_details(card, json_data, silence, skip_svg_icons, for_preview)
                 if not silence and json_data.get('layout_overrides'):
                     from bin.text_layout_override import apply_layout_overrides
-                    apply_layout_overrides(self, card, json_data)
+                    apply_layout_overrides(self, card, json_data, for_preview=for_preview)
             return card
 
         except Exception as e:
@@ -1854,6 +1920,56 @@ class WorkspaceManager:
             logger_manager.exception(e)
             print(f"生成卡图失败: {e}")
             return None
+
+    def _draw_card_details(self, card, json_data, silence, skip_svg_icons, for_preview):
+        """同一底图上绘制遭遇组和页脚，预览微调时保留独立的无 SVG 版本。"""
+        card_type = json_data.get('type', '')
+        icons = IconStore(self)
+        encounter, layout = icons.load('encounter', json_data)
+        show_footer = (card_type not in ('调查员小卡', '遭遇小卡')
+                       and not card_type.startswith('异画-') and not json_data.get('hide_footer'))
+        footer_icon, footer_layout, pack = None, None, None
+        if show_footer:
+            footer_icon, footer_layout, pack = icons.load_with_symbol('footer', json_data)
+        footer_icon_font = json_data.get('footer_icon_font') or None
+        if footer_icon_font:
+            footer_icon = None
+
+        encounter_svg = bool(encounter and encounter.info.get('svg_source'))
+        footer_svg = bool(footer_icon and footer_icon.info.get('svg_source'))
+        footer_style = {}
+        if card_type == '调查员' and json_data.get('investigator_footer_type') == 'big-art':
+            footer_style = {
+                'footer_effects': [
+                    {"type": "glow", "size": 8, "spread": 22, "opacity": 36, "color": (3, 0, 0)},
+                    {"type": "stroke", "size": 2, "opacity": 63, "color": (165, 157, 153)}
+                ],
+                'footer_opacity': 75,
+                'footer_font_color': (3, 0, 0),
+            }
+
+        def paste_details(target, omit_svg):
+            if encounter and not (omit_svg and encounter_svg):
+                target.set_encounter_icon(encounter, layout=layout, encounter_group=json_data.get('encounter_group'))
+            if show_footer:
+                target.set_footer_information(
+                    '' if silence else json_data.get('illustrator', ''),
+                    '' if silence else json_data.get('footer_copyright') or self.config.get('footer_copyright', ''),
+                    '' if silence else json_data.get('encounter_group_number', ''),
+                    '' if silence else json_data.get('card_number', ''),
+                    footer_icon=None if omit_svg and footer_svg else footer_icon,
+                    footer_icon_font=footer_icon_font,
+                    footer_icon_layout=footer_layout,
+                    footer_pack=pack,
+                    **footer_style
+                )
+
+        if silence and for_preview and not skip_svg_icons and (encounter_svg or footer_svg):
+            # 遭遇组可能带专属底框。矢量层跳过整组，同时保留其他位图。
+            preview = card.copy_for_overlay()
+            paste_details(preview, True)
+            card._preview_base_image = preview.image
+        paste_details(card, skip_svg_icons)
 
     def generate_double_sided_card_image(self, json_data: Dict[str, Any], silence: bool = False):
         """
@@ -1873,36 +1989,10 @@ class WorkspaceManager:
                 print("生成正面卡牌失败")
                 return None
 
-            # 获取背面数据
-            back_json_data = dict(json_data.get('back') or {})
+            back_json_data = self._prepare_back_json_data(json_data)
             if not back_json_data:
                 print("双面卡牌缺少背面数据")
-                return {
-                    'front': front_card,
-                    'back': None
-                }
-
-            # 继承其他必要字段
-            if 'version' not in back_json_data:
-                back_json_data['version'] = json_data.get('version', '2.0')
-
-            kind = json_data.get('type')
-            if (kind in ('密谋卡', '地点卡') and json_data.get('art_version') == '2.0'
-                    and back_json_data.get('type') in (kind, kind + '背')):
-                option = 'agenda_night' if kind == '密谋卡' else 'location_night'
-                back_json_data[option] = json_data.get(option, False)
-                back_json_data.setdefault('art_version', '2.0')
-
-            # 为背面注入正面名称，便于 CardAdapter 获取 <fullnameb>
-            if 'front_name' not in back_json_data and isinstance(json_data.get('name'), str):
-                back_json_data['front_name'] = json_data.get('name')
-
-            # 标记背面，确保适配器可判定对侧名称来源
-            back_json_data['is_back'] = True
-
-            if back_json_data.get('share_front_picture') in (1, '1'):
-                from bin.shared_picture import inherit_picture
-                inherit_picture(json_data, back_json_data)
+                return {'front': front_card, 'back': None}
 
             # 生成背面卡牌
             back_card = self.generate_card_image(back_json_data, silence)

@@ -2,7 +2,7 @@
 import sys
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
-block_cipher = None
+
 
 # 收集所有子模块
 flask_submodules = collect_submodules('flask')
@@ -58,9 +58,14 @@ hidden_imports = [
 # 数据文件
 datas = [
     ('fonts', 'fonts'),
+    ('arkham-app/src/config/glossary.json', 'arkham-app/src/config'),
+    ('arkham-app/src/config/glossary-ja.json', 'arkham-app/src/config'),
+    ('arkham-app/src/config/textIcons.json', 'arkham-app/src/config'),
     ('images', 'images'),
     ('static', 'static'),
-    ('prompt', 'prompt'),
+    ('prompt/player_card_picture.txt', 'prompt'),
+    ('localizer/core_2026_profiles.json', 'localizer'),
+    ('LICENSE', '.'),
     ('cardback', 'cardback'),
     ('templates', 'templates'),
 ]
@@ -86,17 +91,15 @@ a = Analysis(
         'scipy',
         'pandas',
         'pytest',
-        'setuptools',
-        'wheel',
+            'wheel',
         'pip',
     ],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
-    cipher=block_cipher,
     noarchive=False,
 )
 
-pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
+pyz = PYZ(a.pure)
 
 exe = EXE(
     pyz,

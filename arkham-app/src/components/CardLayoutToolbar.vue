@@ -1,92 +1,69 @@
 <template>
   <div class="layout-toolbar">
-    <div v-if="!selectedIndices.length" class="toolbar-hint">
-      <span>
-        左键<b>单击文字块</b>或<b>拖拽框选</b>任意文字；<b>中键</b>（或 <b>空格+左键</b>）拖动画布，滚轮缩放
+    <div class="toolbar-header">
+      <span v-if="selectedIndices.length" class="selection-title" aria-live="polite" :title="selectionLabel">
+        {{ t(blockCount > 1 ? 'blocks' : 'selected', { count: blockCount > 1 ? blockCount : selectedIndices.length }) }}
+        {{ selectionLabel }}
       </span>
-      <n-space v-if="overridesCount > 0" :size="4" align="center">
-        <n-button
-          v-if="canSyncOtherSide"
-          size="tiny"
-          secondary
-          type="primary"
-          :title="`将当前面全部 ${overridesCount} 项排版微调按文本栏同步到${otherSideLabel}`"
-          @click="$emit('sync-all-to-other')"
-        >
-          全部同步到{{ otherSideLabel }} ({{ overridesCount }})
-        </n-button>
-        <n-button size="tiny" quaternary type="error" @click="$emit('clear-all')">
-          清空全部微调 ({{ overridesCount }})
-        </n-button>
-      </n-space>
+      <span v-else class="toolbar-hint">{{ t('hint') }}</span>
+      <span v-if="isRendering" class="rendering-badge" role="status">{{ t('rendering') }}</span>
+      <span v-else-if="selectedIndices.length" class="shortcut-tip">{{ t('shortcut') }}</span>
+      <n-button size="tiny" secondary data-layout-snap :type="snap ? 'primary' : 'default'"
+        :aria-pressed="snap" :title="t('snapHint')" @click="$emit('toggle-snap')">
+        {{ t('snap') }}
+      </n-button>
+      <n-button v-if="canSyncOtherSide && selectedIndices.length" size="tiny" secondary
+        @click="$emit('sync-current-to-other')">{{ t('sync', { side: otherSideLabel }) }}</n-button>
+      <n-button v-if="canSyncOtherSide && overridesCount" size="tiny" quaternary
+        @click="$emit('sync-all-to-other')">{{ t('syncAll', { side: otherSideLabel }) }}</n-button>
+      <n-button v-if="selectedIndices.length" size="tiny" secondary @click="$emit('reset-current')">{{ t('reset') }}</n-button>
+      <n-button v-if="overridesCount" size="tiny" quaternary type="error" @click="$emit('clear-all')">{{ t('clear') }}</n-button>
+      <n-button v-if="selectedIndices.length" size="tiny" quaternary @click="$emit('clear-selection')">{{ t('cancel') }}</n-button>
     </div>
 
-    <div v-else class="toolbar-active">
-      <div class="toolbar-header">
-        <span class="selection-title" :title="selectionLabel">
-          {{ selectionLabel || '已选文字' }}（{{ selectedIndices.length }}字）
-        </span>
-        <n-space :size="4" align="center">
-          <span v-if="isRendering" class="rendering-badge">重绘中…</span>
-          <span v-else class="shortcut-tip">中键拖画布 · 方向键微移</span>
-          <n-button
-            v-if="canSyncOtherSide"
-            size="tiny"
-            secondary
-            type="primary"
-            :title="`将当前选中文本栏的排版微调同步到${otherSideLabel}对应文本栏`"
-            @click="$emit('sync-current-to-other')"
-          >
-            同步到{{ otherSideLabel }}
+    <div v-if="selectedIndices.length" class="toolbar-controls">
+      <template v-if="blockCount > 1">
+        <n-button-group v-for="(group, index) in arrangements" :key="index" size="tiny">
+          <n-button v-for="item in group" :key="item.action" :data-layout-action="item.action"
+            secondary :disabled="index === 2 && blockCount < 3"
+            :aria-label="t(item.label)" :title="index === 2 && blockCount < 3 ? t('needThree') : t(item.label)"
+            @click="$emit('arrange', item.action)">
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+              <path :d="item.path" fill="currentColor" />
+            </svg>
           </n-button>
-          <n-button
-            v-if="canSyncOtherSide && overridesCount > 1"
-            size="tiny"
-            quaternary
-            type="primary"
-            :title="`将当前面全部 ${overridesCount} 项排版微调按文本栏同步到${otherSideLabel}`"
-            @click="$emit('sync-all-to-other')"
-          >
-            全部同步
-          </n-button>
-          <n-button size="tiny" secondary @click="$emit('reset-current')">重置此项</n-button>
-          <n-button v-if="overridesCount > 0" size="tiny" quaternary type="error" @click="$emit('clear-all')">
-            清空全部
-          </n-button>
-          <n-button size="tiny" quaternary @click="$emit('clear-selection')">取消选中</n-button>
-        </n-space>
-      </div>
-
-      <div class="toolbar-controls">
+        </n-button-group>
+      </template>
+      <template v-else>
         <!-- 一键区域对齐 -->
         <div class="ctrl-group">
-          <span class="ctrl-label">对齐</span>
+          <span class="ctrl-label">{{ t('align') }}</span>
           <n-button-group size="tiny">
             <n-button
               :type="current.align === 'left' ? 'primary' : 'default'"
               secondary
-              title="在所属文本框内左对齐"
+              :title="t('alignLeft')"
               @click="toggleAlign('left')"
-            >左</n-button>
+            >{{ t('left') }}</n-button>
             <n-button
               :type="current.align === 'center' ? 'primary' : 'default'"
               secondary
-              title="在所属卡名栏/文本框内一键水平居中"
+              :title="t('center')"
               @click="toggleAlign('center')"
-            >区域居中</n-button>
+            >{{ t('center') }}</n-button>
             <n-button
               :type="current.align === 'right' ? 'primary' : 'default'"
               secondary
-              title="在所属文本框内右对齐"
+              :title="t('alignRight')"
               @click="toggleAlign('right')"
-            >右</n-button>
+            >{{ t('right') }}</n-button>
           </n-button-group>
         </div>
 
         <!-- 字号（流式重排 + 智能推挤） -->
         <div class="ctrl-group">
-          <span class="ctrl-label">字号</span>
-          <n-button size="tiny" secondary title="减小字号 (-1)" @click="stepField('font_size_delta', -1, -30, 40)">A-</n-button>
+          <span class="ctrl-label">{{ t('font') }}</span>
+          <n-button size="tiny" secondary :title="t('decrease')" @click="stepField('font_size_delta', -1, -30, 40)">A-</n-button>
           <n-input-number
             :value="current.font_size_delta || 0"
             size="tiny"
@@ -95,46 +72,49 @@
             :max="40"
             :step="1"
             style="width: 44px"
-            @update:value="(v) => patch({ font_size_delta: v ?? 0 })"
+            @update:value="(v: number | null) => patch({ font_size_delta: v ?? 0 })"
           />
-          <n-button size="tiny" secondary title="增大字号 (+1，自动重排防重叠)" @click="stepField('font_size_delta', 1, -30, 40)">A+</n-button>
+          <n-button size="tiny" secondary :title="t('increase')" @click="stepField('font_size_delta', 1, -30, 40)">A+</n-button>
         </div>
-
-        <!-- 位置微移 -->
+      </template>
+      <!-- 位置微移 -->
         <div class="ctrl-group">
-          <span class="ctrl-label">位置</span>
+          <span class="ctrl-label">{{ t('position') }}</span>
           <n-button-group size="tiny">
-            <n-button secondary title="左移 1px" @click="nudgePos(-1, 0)">←</n-button>
-            <n-button secondary title="上移 1px" @click="nudgePos(0, -1)">↑</n-button>
-            <n-button secondary title="下移 1px" @click="nudgePos(0, 1)">↓</n-button>
-            <n-button secondary title="右移 1px" @click="nudgePos(1, 0)">→</n-button>
+            <n-button secondary :title="t('left')" :aria-label="t('left')" @click="nudgePos(-1, 0)">←</n-button>
+            <n-button secondary :title="t('alignTop')" :aria-label="t('alignTop')" @click="nudgePos(0, -1)">↑</n-button>
+            <n-button secondary :title="t('alignBottom')" :aria-label="t('alignBottom')" @click="nudgePos(0, 1)">↓</n-button>
+            <n-button secondary :title="t('right')" :aria-label="t('right')" @click="nudgePos(1, 0)">→</n-button>
           </n-button-group>
           <n-input-number
+            v-if="blockCount < 2"
             :value="current.dx || 0"
             size="tiny"
             :show-button="false"
             :step="1"
             placeholder="X"
-            title="水平偏移 X (px)"
+            :title="t('x')" :aria-label="t('x')"
             style="width: 46px"
-            @update:value="(v) => patch({ dx: v ?? 0 })"
+            @update:value="(v: number | null) => patch({ dx: v ?? 0 })"
           />
           <n-input-number
+            v-if="blockCount < 2"
             :value="current.dy || 0"
             size="tiny"
             :show-button="false"
             :step="1"
             placeholder="Y"
-            title="垂直偏移 Y (px)"
+            :title="t('y')" :aria-label="t('y')"
             style="width: 46px"
-            @update:value="(v) => patch({ dy: v ?? 0 })"
+            @update:value="(v: number | null) => patch({ dy: v ?? 0 })"
           />
         </div>
 
+      <template v-if="blockCount < 2">
         <!-- 字距 / 填补空白 -->
         <div class="ctrl-group">
-          <span class="ctrl-label">字距</span>
-          <n-button size="tiny" secondary title="收紧字距 (-1)" @click="stepField('letter_spacing', -1, -20, 40)">-</n-button>
+          <span class="ctrl-label">{{ t('spacing') }}</span>
+          <n-button size="tiny" secondary :title="t('decrease')" @click="stepField('letter_spacing', -1, -20, 40)">-</n-button>
           <n-input-number
             :value="current.letter_spacing || 0"
             size="tiny"
@@ -143,23 +123,23 @@
             :max="40"
             :step="0.5"
             style="width: 44px"
-            @update:value="(v) => patch({ letter_spacing: v ?? 0 })"
+            @update:value="(v: number | null) => patch({ letter_spacing: v ?? 0 })"
           />
-          <n-button size="tiny" secondary title="拉宽字距 (+1)" @click="stepField('letter_spacing', 1, -20, 40)">+</n-button>
+          <n-button size="tiny" secondary :title="t('increase')" @click="stepField('letter_spacing', 1, -20, 40)">+</n-button>
           <n-button
             size="tiny"
             :type="(current.fill_width || 0) > 0 ? 'primary' : 'default'"
             secondary
-            title="均匀拉开字距，填补当前区域空白"
+            :title="t('fill')"
             @click="toggleFillWidth"
           >
-            填满空白
+            {{ t('fill') }}
           </n-button>
         </div>
 
         <!-- 行距 -->
         <div class="ctrl-group">
-          <span class="ctrl-label">行距</span>
+          <span class="ctrl-label">{{ t('line') }}</span>
           <n-input-number
             :value="current.line_height_delta || 0"
             size="tiny"
@@ -167,30 +147,30 @@
             :max="40"
             :step="1"
             style="width: 66px"
-            @update:value="(v) => patch({ line_height_delta: v ?? 0 })"
+            @update:value="(v: number | null) => patch({ line_height_delta: v ?? 0 })"
           />
         </div>
 
         <!-- 换行控制 -->
         <div class="ctrl-group">
-          <span class="ctrl-label">换行</span>
+          <span class="ctrl-label">{{ t('wrap') }}</span>
           <n-button
             size="tiny"
             :type="hasBreakAtFirst ? 'primary' : 'default'"
             secondary
-            title="在选区第一个字之前强制换行"
+            :title="t('break')"
             @click="toggleBreakFirst"
           >
-            首字换行
+            {{ t('break') }}
           </n-button>
           <n-button
             size="tiny"
             :type="current.merge_line ? 'primary' : 'default'"
             secondary
-            title="将选区内多行合并为一行"
+            :title="t('merge')"
             @click="patch({ merge_line: !current.merge_line })"
           >
-            合并一行
+            {{ t('merge') }}
           </n-button>
           <n-input-number
             :value="current.wrap_width || 0"
@@ -198,13 +178,13 @@
             :min="0"
             :max="1200"
             :step="10"
-            placeholder="折行宽"
-            title="自动折行宽度（0为不限制，单位px）"
+            :placeholder="t('width')"
+            :title="t('width')"
             style="width: 76px"
-            @update:value="(v) => patch({ wrap_width: v ?? 0 })"
+            @update:value="(v: number | null) => patch({ wrap_width: v ?? 0 })"
           />
         </div>
-      </div>
+      </template>
     </div>
   </div>
 </template>
@@ -212,9 +192,31 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { TextLayoutOverride } from '@/api/types';
+import { useLayoutText } from '@/utils/cardLayoutMessages';
+import type { Arrangement } from '@/utils/cardLayout';
+
+const t = useLayoutText();
+const arrangements: { action: Arrangement; label: string; path: string }[][] = [
+  [
+    { action: 'left', label: 'alignLeft', path: 'M1 1h1v14H1z M4 3h10v4H4z M4 9h6v4H4z' },
+    { action: 'center', label: 'alignCenter', path: 'M7.5 1h1v14h-1z M2 3h12v4H2z M5 9h6v4H5z' },
+    { action: 'right', label: 'alignRight', path: 'M14 1h1v14h-1z M2 3h10v4H2z M6 9h6v4H6z' },
+  ],
+  [
+    { action: 'top', label: 'alignTop', path: 'M1 1h14v1H1z M3 4h4v10H3z M9 4h4v6H9z' },
+    { action: 'middle', label: 'alignMiddle', path: 'M1 7.5h14v1H1z M3 2h4v12H3z M9 5h4v6H9z' },
+    { action: 'bottom', label: 'alignBottom', path: 'M1 14h14v1H1z M3 2h4v10H3z M9 6h4v6H9z' },
+  ],
+  [
+    { action: 'horizontal', label: 'horizontal', path: 'M1 1h1v14H1z M14 1h1v14h-1z M4 4h2v8H4z M8 4h4v8H8z' },
+    { action: 'vertical', label: 'vertical', path: 'M1 1h14v1H1z M1 14h14v1H1z M4 4h8v2H4z M4 8h8v4H4z' },
+  ],
+];
 
 interface Props {
   selectedIndices: number[];
+  blockCount: number;
+  snap: boolean;
   selectionLabel: string;
   selectionWidth: number;
   current: Partial<TextLayoutOverride>;
@@ -227,6 +229,9 @@ interface Props {
 const props = defineProps<Props>();
 
 const emit = defineEmits<{
+  'arrange': [action: Arrangement];
+  'toggle-snap': [];
+  'nudge': [dx: number, dy: number];
   'patch': [changes: Partial<TextLayoutOverride>];
   'reset-current': [];
   'clear-all': [];
@@ -246,10 +251,7 @@ const stepField = (field: 'font_size_delta' | 'letter_spacing', delta: number, m
 };
 
 const nudgePos = (ddx: number, ddy: number) => {
-  patch({
-    dx: Math.round(Number(props.current.dx || 0) + ddx),
-    dy: Math.round(Number(props.current.dy || 0) + ddy),
-  });
+  emit('nudge', ddx, ddy);
 };
 
 const toggleAlign = (mode: 'left' | 'center' | 'right') => {
@@ -292,37 +294,39 @@ const toggleFillWidth = () => {
 
 <style scoped>
 .layout-toolbar {
-  padding: 8px 10px;
+  padding: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 38%;
+  overflow: auto;
+  container-type: inline-size;
   border-top: 1px solid var(--border, rgba(128, 128, 128, 0.2));
   background: var(--bg-2, rgba(248, 250, 252, 0.94));
   font-size: 12px;
   flex: none;
+  min-height: 0;
 }
 
 .toolbar-hint {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  color: var(--fg-2, #64748b);
-  flex-wrap: wrap;
-}
-
-.toolbar-active {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  color: var(--fg-2);
 }
 
 .toolbar-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
+@container (max-width: 840px) {
+  .shortcut-tip { display: none; }
+  .selection-title { max-width: 45%; }
+}
 .selection-title {
   font-weight: 600;
+  max-width: 32%;
+  min-width: min(120px, 100%);
   color: var(--fg-1, #0f172a);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -346,11 +350,13 @@ const toggleFillWidth = () => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
+  gap: 5px 8px;
 }
 
 .ctrl-group {
   display: inline-flex;
+  max-width: 100%;
+  flex-wrap: wrap;
   align-items: center;
   gap: 3px;
 }

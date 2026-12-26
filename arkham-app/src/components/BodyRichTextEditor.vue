@@ -322,7 +322,8 @@
 
 <script setup lang="ts">
 import { uiText } from '@/locales';
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, nextTick, onMounted, onUnmounted, inject } from 'vue';
+import { cardHistoryKey, historyLabel } from '@/utils/cardHistory';
 import { useI18n } from 'vue-i18n';
 import { createCardTextChecker, applySuggestions, type TextSuggestion } from '@/utils/cardTextCheck';
 import { entries, loadGlossary } from '@/utils/useGlossary';
@@ -352,7 +353,8 @@ const props = withDefaults(defineProps<Props>(), {
 });
 const emit = defineEmits<Emits>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const cardHistory = inject(cardHistoryKey, null);
 const tr = uiText;
 const formatKeys = ['bold', 'italic', 'trait', 'center', 'right'] as const;
 const tip = (key: string) => t('bodyRichTextEditor.tooltip.' + key) +
@@ -444,7 +446,7 @@ const pushHistory = (
   cursorAfterStart: number,
   cursorAfterEnd: number
 ) => {
-  if (isUndoRedo.value) return;
+  if (cardHistory || isUndoRedo.value) return;
 
   // Remove any future states if we're not at the end
   if (historyIndex.value < history.value.length - 1) {
@@ -475,6 +477,7 @@ const pushHistory = (
 
 // Undo action
 const undo = () => {
+  if (cardHistory) return cardHistory.step('undo');
   if (historyIndex.value <= 0) return;
 
   isUndoRedo.value = true;
@@ -501,6 +504,7 @@ const undo = () => {
 
 // Redo action
 const redo = () => {
+  if (cardHistory) return cardHistory.step('redo');
   if (historyIndex.value >= history.value.length - 1) return;
 
   isUndoRedo.value = true;
@@ -618,8 +622,10 @@ const toolOptions = computed(() => [
     : { key: 'terms', label: checkLabel.value }] : []),
   { key: 'numbers', label: numbered.value ? tr('隐藏行号', 'Hide line numbers') : tr('显示行号', 'Show line numbers') },
   { key: 'sep', type: 'divider' as const },
-  { key: 'undo', label: tr('撤销', 'Undo') + '  Ctrl+Z', disabled: historyIndex.value <= 0 },
-  { key: 'redo', label: tr('重做', 'Redo') + '  Ctrl+Y', disabled: historyIndex.value >= history.value.length - 1 }
+  { key: 'undo', label: historyLabel(locale.value, 'undo'),
+    disabled: cardHistory ? !cardHistory.canUndo.value : historyIndex.value <= 0 },
+  { key: 'redo', label: historyLabel(locale.value, 'redo'),
+    disabled: cardHistory ? !cardHistory.canRedo.value : historyIndex.value >= history.value.length - 1 }
 ]);
 function runAction(key: string) {
   switch (key) {
@@ -1032,6 +1038,7 @@ const handleKeydown = (e: KeyboardEvent) => {
     return;
   }
 
+  if (e.altKey || e.defaultPrevented || (cardHistory && !cardHistory.enabled())) return;
   // Handle Ctrl+Z for undo
   if ((e.ctrlKey || e.metaKey) && key === 'z' && !e.shiftKey) {
     e.preventDefault();
@@ -1040,7 +1047,7 @@ const handleKeydown = (e: KeyboardEvent) => {
   }
 
   // Handle Ctrl+Y or Ctrl+Shift+Z for redo
-  if ((e.ctrlKey || e.metaKey) && (key === 'y' || (key === 'z' && e.shiftKey))) {
+  if ((e.ctrlKey || e.metaKey) && ((key === 'y' && !e.shiftKey) || (key === 'z' && e.shiftKey))) {
     e.preventDefault();
     redo();
     return;

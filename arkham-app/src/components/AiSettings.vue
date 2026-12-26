@@ -110,10 +110,16 @@
 
 <script setup lang="ts">
 import { uiText } from '@/locales';
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { detectAISettings, getAISettings, saveAISettings, testAISettings, type AISettings } from '@/api/ai';
 
+import { currentWorkspaceBinding } from '@/api/workspace-request';
+
 type Provider = AISettings['provider'];
+const binding = currentWorkspaceBinding();
+let mounted = true;
+onBeforeUnmount(() => { mounted = false; });
+function isCurrent() { return mounted && binding === currentWorkspaceBinding(); }
 const emit = defineEmits<{ saved: [settings: AISettings]; busy: [value: boolean] }>();
 const tr = uiText;
 const presets = [
@@ -188,7 +194,9 @@ const dirty = computed(() => !!key.value || clearKey.value ||
   (['provider', 'baseUrl', 'model', 'instructions'] as const).some(k => model.value?.[k] !== saved.value?.[k]));
 
 function resetNotice() { notice.value = undefined; }
-function fail(text: string) { notice.value = { type: 'error', text }; }
+function fail(text: string) {
+  if (isCurrent()) notice.value = { type: 'error', text };
+}
 function accept(settings: AISettings) {
   saved.value = settings;
   model.value = { ...settings };
@@ -196,9 +204,13 @@ function accept(settings: AISettings) {
   clearKey.value = false;
 }
 async function load() {
+  if (!isCurrent()) return;
   loading.value = true;
   resetNotice();
-  try { accept(await getAISettings()); }
+  try {
+    const settings = await getAISettings(binding);
+    if (isCurrent()) accept(settings);
+  }
   catch (error) { fail(error instanceof Error ? error.message : tr('无法加载配置', 'Could not load settings')); }
   finally { loading.value = false; }
 }
@@ -249,15 +261,16 @@ function validate(v: AISettings) {
   return '';
 }
 async function save() {
-  if (!model.value || busy.value || !dirty.value) return;
+  if (!isCurrent() || !model.value || busy.value || !dirty.value) return;
   const v = { ...model.value, baseUrl: model.value.baseUrl.trim(), model: model.value.model.trim() };
   const error = validate(v);
   if (error) return fail(error);
   saving.value = true;
   resetNotice();
   try {
-    const next = await saveAISettings({ ...v, apiKey: key.value.trim() || undefined,
+    const next = await saveAISettings(binding, { ...v, apiKey: key.value.trim() || undefined,
       clearKey: clearKey.value || (!canReuse.value && !key.value.trim() && !!saved.value?.hasKey) });
+    if (!isCurrent()) return;
     accept(next);
     notice.value = { type: 'success', text: tr('已保存到当前工作区。', 'Saved for this workspace.') };
     emit('saved', next);
@@ -265,19 +278,20 @@ async function save() {
   finally { saving.value = false; }
 }
 async function detect() {
-  if (!model.value || !saved.value || busy.value) return;
+  if (!isCurrent() || !model.value || !saved.value || busy.value) return;
   const rawUrl = model.value.baseUrl.trim();
   if (!rawUrl) return fail(tr('请先填写服务根地址。', 'Enter the API base URL first.'));
   detecting.value = true;
   resetNotice();
   try {
-    const result = await detectAISettings({
+    const result = await detectAISettings(binding, {
       revision: saved.value.revision,
       baseUrl: rawUrl,
       apiKey: key.value.trim() || undefined,
       clearKey: clearKey.value,
       model: model.value.model.trim() || undefined,
     });
+    if (!isCurrent()) return;
     model.value.provider = result.provider;
     model.value.baseUrl = result.baseUrl;
     detectedVendor.value = result.vendor;
@@ -300,11 +314,12 @@ async function detect() {
   }
 }
 async function test() {
-  if (!saved.value || busy.value || dirty.value) return;
+  if (!isCurrent() || !saved.value || busy.value || dirty.value) return;
   testing.value = true;
   resetNotice();
   try {
-    const result = await testAISettings(saved.value.revision);
+    const result = await testAISettings(binding, saved.value.revision);
+    if (!isCurrent()) return;
     if (!result.ok) return fail(tr('未能访问模型列表。', 'Could not access the model list.'));
     notice.value = { type: 'success', text: tr('已连接，已找到指定模型。', 'Connected. Model found.') };
   } catch (error) { fail(error instanceof Error ? error.message : tr('连接失败', 'Connection failed')); }

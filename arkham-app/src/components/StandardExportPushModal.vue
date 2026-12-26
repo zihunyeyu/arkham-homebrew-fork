@@ -383,27 +383,33 @@ function toggleRelated(rel: RelatedCardHint, checked: boolean) {
 }
 
 function isPrimaryDraft(item: PushQueueItem): boolean {
-  return props.mode === 'single' && props.cardPaths[0] === item.path && !!props.singleCardData;
+  return props.mode === 'single' && (props.cardPaths[0] || '').replace(/\\/g, '/') === item.path && !!props.singleCardData;
 }
 
+const renderKeys = new WeakMap<PushQueueItem, string>();
+
 async function ensureRendered(item: PushQueueItem, signal: AbortSignal): Promise<StandardRenderedCard> {
-  const cached = item.rendered;
-  if (cached && cached.filenames.front.endsWith(`.${imageFormat.value}`)) {
-    return cached;
+  const payload = {
+    card_path: item.path,
+    card_data: isPrimaryDraft(item) ? props.singleCardData : undefined,
+    package_path: props.packagePath || undefined,
+    image_format: imageFormat.value,
+    quality: 92,
+    position: item.position,
+    pack_code: packMeta.value.code,
+  };
+  const key = JSON.stringify(payload);
+  if (item.rendered && renderKeys.get(item) === key) {
+    return item.rendered;
   }
-  const rendered = await renderStandardCard(
-    {
-      card_path: item.path,
-      card_data: isPrimaryDraft(item) ? props.singleCardData : undefined,
-      package_path: props.packagePath || undefined,
-      image_format: imageFormat.value,
-      quality: 92,
-      position: item.position,
-      pack_code: packMeta.value.code,
-    },
-    signal
-  );
+  const rendered = await renderStandardCard(payload, signal);
+  if (!rendered.images.front || !rendered.filenames.front ||
+      ((rendered.double_sided || rendered.card.back_link || rendered.card.linked_card) &&
+       (!rendered.images.back || !rendered.filenames.back))) {
+    throw new Error(uiText('卡图缺少必要卡面', 'A required card face is missing'));
+  }
   item.rendered = rendered;
+  renderKeys.set(item, key);
   item.code = rendered.code;
   item.doubleSided = rendered.double_sided;
   return rendered;
@@ -465,9 +471,8 @@ async function startExportZip() {
     await runThrottledQueue(
       queueItems.value,
       renderConcurrency.value,
-      async (item, _idx, signal) => {
-        const rendered = await ensureRendered(item, signal);
-        renderedList.push(rendered);
+      async (item, idx, signal) => {
+        renderedList[idx] = await ensureRendered(item, signal);
       },
       activeAbort.signal,
       {
@@ -484,11 +489,16 @@ async function startExportZip() {
       }
     );
 
-    if (!activeAbort.signal.aborted && renderedList.length > 0) {
-      const { blob, filename } = buildStandardExportZip(packMeta.value, renderedList);
-      triggerBrowserDownload(blob, filename);
-      message.success(uiText(`已生成并下载 ${filename}`, `Downloaded ${filename}`));
+    if (activeAbort.signal.aborted) return;
+    if (queueItems.value.some(item => item.status !== 'success')) {
+      message.error(uiText('部分卡牌渲染失败，未生成 ZIP。请检查失败项后重新打包。', 'Some cards failed to render. Check the failed cards and retry the ZIP export.'));
+      return;
     }
+    const { blob, filename } = buildStandardExportZip(packMeta.value, renderedList);
+    triggerBrowserDownload(blob, filename);
+    message.success(uiText(`已生成并下载 ${filename}`, `Downloaded ${filename}`));
+  } catch (err: any) {
+    message.error(err?.message || uiText('生成 ZIP 失败', 'ZIP export failed'));
   } finally {
     running.value = false;
     runKind.value = null;

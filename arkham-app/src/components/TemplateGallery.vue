@@ -16,7 +16,7 @@
       </template>
       <div v-if="draft" class="template-editor">
         <FormEditPanel ref="editor" active :selected-file="draftFile" :template-draft="draft"
-          :read-draft="() => null" :batch-saving="false" :show-file-tree="false"
+          :workspace-binding="binding" :read-draft="() => null" :batch-saving="false" :show-file-tree="false"
           @show-preview="expanded = true" @template-saved="onSaved" @update-preview-image="preview = $event" @update-preview-side="side = $event" />
         <n-modal v-model:show="expanded">
           <img v-if="previewUrl" :src="previewUrl" :alt="draft.name" class="expanded-preview" @click="expanded = false" />
@@ -104,6 +104,7 @@ import { ref, computed, watch, reactive } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useMessage } from 'naive-ui';
 import { CardService } from '@/api';
+import { assertWorkspaceBinding, type WorkspaceBinding } from '@/api/workspace-request';
 import type { CardData } from '@/api/types';
 import { TemplateService, type TemplateSummary, type SavedTemplate } from '@/api/template-service';
 import {
@@ -112,7 +113,9 @@ import {
 } from '@/config/cardTemplates';
 import FormEditPanel from './FormEditPanel.vue';
 
-const props = defineProps<{ show: boolean; creating: boolean; blankName?: string }>();
+const props = defineProps<{ show: boolean; creating: boolean; blankName?: string; workspaceBinding: WorkspaceBinding }>();
+const binding = props.workspaceBinding;
+const assertWorkspace = () => assertWorkspaceBinding(binding);
 const emit = defineEmits<{
   'update:show': [show: boolean];
   create: [payload: { card: TemplateCard; name: string }];
@@ -166,7 +169,9 @@ async function refresh(prefer = selectedId.value) {
   const id = ++request;
   loading.value = true;
   try {
-    const result = await TemplateService.list();
+    assertWorkspace();
+    const result = await TemplateService.list(binding);
+    assertWorkspace();
     if (id !== request) return;
     items.value = result.items;
     if (group.value === 'mine') selectedId.value = prefer;
@@ -229,11 +234,14 @@ watch([selectedId, items, () => props.show, draft], async (_, __, onCleanup) => 
   onCleanup(() => { stale = true; });
   reading.value = true;
   try {
-    const data = await TemplateService.read(selectedId.value);
+    assertWorkspace();
+    const data = await TemplateService.read(selectedId.value, binding);
+    assertWorkspace();
     if (stale) return;
     personal.value = data;
     name.value = data.card.name || tr('defaultName');
     const image = await thumbnail(data.card).catch(() => '');
+    assertWorkspace();
     if (!stale) personalImage.value = image;
   } catch (err) {
     if (!stale) report(err);
@@ -271,12 +279,17 @@ async function onSaved(item: TemplateSummary) {
   search.value = '';
   selectGroup('mine');
   await refresh(item.id);
-  draft.value = undefined;
+  try {
+    assertWorkspace();
+    draft.value = undefined;
+  } catch (err) { report(err); }
 }
 async function remove() {
   if (!personal.value) return;
   try {
-    await TemplateService.remove(personal.value);
+    assertWorkspace();
+    await TemplateService.remove(personal.value, binding);
+    assertWorkspace();
     await refresh();
   } catch (err) { report(err); }
 }

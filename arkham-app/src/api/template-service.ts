@@ -1,4 +1,4 @@
-import { httpClient } from './http-client';
+import { requestWorkspace, type WorkspaceBinding } from './workspace-request';
 import type { TemplateCard } from '@/config/cardTemplates';
 
 export interface TemplateSummary {
@@ -16,20 +16,20 @@ export interface SavedTemplate extends TemplateSummary {
 const url = '/api/card-templates';
 
 export const TemplateService = {
-  async list() {
-    return (await httpClient.get<{items: TemplateSummary[]; errors: string[]}>(url)).data.data!;
+  list(binding: WorkspaceBinding) {
+    return requestWorkspace<{items: TemplateSummary[]; errors: string[]}>(url, binding);
   },
-  async read(id: string) {
-    return (await httpClient.get<SavedTemplate>(url + '/' + id)).data.data!;
+  read(id: string, binding: WorkspaceBinding) {
+    return requestWorkspace<SavedTemplate>(url + '/' + id, binding);
   },
-  async save(name: string, card: TemplateCard, original?: TemplateSummary) {
-    const data = { name, card, revision: original?.revision };
-    const response = original
-      ? await httpClient.put<TemplateSummary>(url + '/' + original.id, data)
-      : await httpClient.post<TemplateSummary>(url, data);
-    return response.data.data!;
+  save(name: string, card: TemplateCard, original: TemplateSummary | undefined, binding: WorkspaceBinding) {
+    return requestWorkspace<TemplateSummary>(original ? url + '/' + original.id : url, binding, {
+      method: original ? 'PUT' : 'POST', data: { name, card, revision: original?.revision }
+    });
   },
-  async remove(item: TemplateSummary) {
-    await httpClient.delete(url + '/' + item.id, { params: { revision: item.revision } });
+  async remove(item: TemplateSummary, binding: WorkspaceBinding) {
+    await requestWorkspace(url + '/' + item.id, binding, {
+      method: 'DELETE', params: { revision: item.revision }
+    });
   }
 };

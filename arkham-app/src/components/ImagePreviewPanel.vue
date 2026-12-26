@@ -10,6 +10,7 @@
             {{ sideLabel(side) }}
           </button>
         </div>
+        <div v-show="rows" ref="rowControls" class="row-controls"></div>
         <n-space align="center" :size="4" :wrap="false" class="preview-actions">
           <n-button v-if="docked && canSplit" size="small" quaternary @click="$emit('switch-layout')"
             :title="layoutLabel" :aria-label="layoutLabel">
@@ -23,7 +24,8 @@
             :aria-label="t('workspaceMain.imagePreview.controls.expand')">
             <n-icon :component="ExpandOutline" />
           </n-button>
-          <n-button :title="$t('workspaceMain.modals.close')" size="tiny" quaternary @click="$emit('toggle')">
+          <n-button :title="$t('workspaceMain.modals.close')" :aria-label="$t('workspaceMain.modals.close')"
+            size="tiny" quaternary @click="$emit('toggle')">
             <n-icon :component="Close" />
           </n-button>
         </n-space>
@@ -63,10 +65,10 @@
         <div ref="canvasArea" class="canvas-area" :class="{ paired }">
           <div v-for="side in visibleSides" :key="side" class="image-viewer" :data-side="side"
             :class="{ 'is-dragging': isDragging && side === currentDisplaySide, 'is-mobile': isMobile }"
-            :role="paired ? 'button' : undefined" :tabindex="paired ? 0 : undefined"
+            :role="paired ? 'button' : undefined" :tabindex="paired || layoutEditMode ? 0 : undefined"
             :aria-pressed="paired ? side === currentDisplaySide : undefined"
             :style="{ '--ratio': views[side].ratio }"
-            @click="switchSide(side)" @keydown.enter.prevent="switchSide(side)" @keydown.space.prevent="switchSide(side)"
+            @click="switchSide(side)" @keydown.enter.prevent="switchSide(side)" @keydown.space="handleViewerSpace($event, side)"
             @wheel="handleImageWheel($event, side)" @mousedown="startImageDrag($event, side)" @auxclick.prevent
             @touchstart="handleTouchStart"
             @touchmove="handleTouchMove"
@@ -97,14 +99,15 @@
                 @ready-change="(ok) => { vectorReady[side] = ok; }"
               />
               <CardLayoutOverlay
-                v-if="layoutEditMode && !isMobile && sideTextLayout(side)"
-                :layout="sideTextLayout(side)!"
+                v-if="active && layoutEditMode && !isMobile && sideTextLayout(side)"
+                :key="imageKey ?? undefined"
+                :layout="visibleLayout[side]!"
+                :snap="snapEnabled"
                 :selected-indices="side === currentDisplaySide ? selectedIndices : []"
                 :overrides="sideOverrides(side)"
                 :space-pan="spacePressed"
-                :external-delta="side === currentDisplaySide ? pendingNudgeDelta : undefined"
                 @select="(indices, label) => handleOverlaySelect(side, indices, label)"
-                @nudge="(dx, dy) => handleOverlayNudge(side, dx, dy, false)"
+                @nudge="(dx, dy) => handleOverlayNudge(side, dx, dy)"
               />
             </div>
           </div>
@@ -112,7 +115,12 @@
         <CardLayoutToolbar
           v-if="layoutEditMode && !isMobile && sideTextLayout(currentDisplaySide)"
           :selected-indices="selectedIndices"
-          :selection-label="selectionLabel"
+          :selection-label="displaySelectionLabel"
+          :snap="snapEnabled"
+          :block-count="arrangedBlockCount"
+          @toggle-snap="snapEnabled = !snapEnabled"
+          @arrange="handleArrange"
+          @nudge="(dx, dy) => handleOverlayNudge(currentDisplaySide, dx, dy)"
           :selection-width="selectionWidth"
           :current="activeOverrideDraft"
           :overrides-count="activeSideOverrides.length"
@@ -123,57 +131,71 @@
           @reset-current="handleResetCurrent"
           @clear-all="handleClearAll"
           @clear-selection="clearSelection"
-          @sync-current-to-other="handleSyncCurrentToOther"
-          @sync-all-to-other="handleSyncAllToOther"
+          @sync-current-to-other="syncOverrides(true)"
+          @sync-all-to-other="syncOverrides(false)"
         />
-        <div v-if="!isMobile" class="image-controls">
-          <n-button-group size="small">
-            <n-button @click="zoomIn" :title="$t('workspaceMain.imagePreview.controls.zoomIn')">
-              <n-icon :component="AddOutline" />
-            </n-button>
-            <n-button @click="resetImageView">
-              {{ Math.round(activeView.scale * 100) }}%
-            </n-button>
-            <n-button @click="zoomOut" :title="$t('workspaceMain.imagePreview.controls.zoomOut')">
-              <n-icon :component="RemoveOutline" />
-            </n-button>
-            <n-button @click="fitToContainer" :aria-label="t('workspaceMain.imagePreview.controls.fitToWindow')" :title="$t('workspaceMain.imagePreview.controls.fitToWindow')">
-              <n-icon :component="ScanOutline" />
-              <span class="tool-label">{{ $t('workspaceMain.imagePreview.controls.fitToWindow') }}</span>
-            </n-button>
-            <n-button @click="copyImageToClipboard" :loading="isCopying" :aria-label="t('workspaceMain.imagePreview.controls.copyImage')"
-              :title="$t('workspaceMain.imagePreview.controls.copyImage')">
-              <n-icon :component="CopyOutline" />
-              <span class="tool-label">{{ $t('workspaceMain.imagePreview.controls.copyImage') }}</span>
-            </n-button>
-            <n-button
-              v-if="sideTextLayout(currentDisplaySide)"
-              :type="layoutEditMode ? 'primary' : 'default'"
-              @click="toggleLayoutEditMode"
-              title="在预览图上框选文字并微调位置、字号、字距与换行"
-            >
-              <span>排版微调{{ activeSideOverrides.length ? ` (${activeSideOverrides.length})` : '' }}</span>
-            </n-button>
-            <n-button
-              v-if="layoutEditMode && isDoubleSided && props.rows && props.canFlip"
-              :type="singleFocusInEdit ? 'primary' : 'default'"
-              secondary
-              @click="toggleSingleFocus"
-              :title="singleFocusInEdit ? '当前为单面放大专注模式，点击切回双面并排' : '点击单独放大当前面，方便精细框选'"
-            >
-              <span>{{ singleFocusInEdit ? '单面放大' : '双面并排' }}</span>
-            </n-button>
-            <n-button
-              v-if="layoutEditMode && docked"
-              :type="props.formCollapsed ? 'primary' : 'default'"
-              secondary
-              @click="$emit('toggle-form-collapse')"
-              :title="props.formCollapsed ? '展开下方信息表单' : '收起下方信息表单，扩大微调画布'"
-            >
-              <span>{{ props.formCollapsed ? '展开表单' : '收起表单' }}</span>
-            </n-button>
-          </n-button-group>
-        </div>
+        <Teleport v-if="!isMobile && rowControls" :to="rowControls" :disabled="!rows">
+          <div class="image-controls">
+            <n-button-group size="small">
+              <n-button @click="zoomIn" :title="$t('workspaceMain.imagePreview.controls.zoomIn')"
+                :aria-label="$t('workspaceMain.imagePreview.controls.zoomIn')">
+                <n-icon :component="AddOutline" />
+              </n-button>
+              <n-button @click="resetImageView">
+                {{ Math.round(activeView.scale * 100) }}%
+              </n-button>
+              <n-button @click="zoomOut" :title="$t('workspaceMain.imagePreview.controls.zoomOut')"
+                :aria-label="$t('workspaceMain.imagePreview.controls.zoomOut')">
+                <n-icon :component="RemoveOutline" />
+              </n-button>
+              <n-button @click="fitToContainer" :aria-label="t('workspaceMain.imagePreview.controls.fitToWindow')" :title="$t('workspaceMain.imagePreview.controls.fitToWindow')">
+                <n-icon :component="ScanOutline" />
+                <span class="tool-label">{{ $t('workspaceMain.imagePreview.controls.fitToWindow') }}</span>
+              </n-button>
+              <n-button @click="copyImageToClipboard" :loading="isCopying" :aria-label="t('workspaceMain.imagePreview.controls.copyImage')"
+                :title="$t('workspaceMain.imagePreview.controls.copyImage')">
+                <n-icon :component="CopyOutline" />
+                <span class="tool-label">{{ $t('workspaceMain.imagePreview.controls.copyImage') }}</span>
+              </n-button>
+              <n-button
+                v-if="sideTextLayout(currentDisplaySide)"
+                :type="layoutEditMode ? 'primary' : 'default'"
+                @click="toggleLayoutEditMode"
+                data-layout-toggle
+                :aria-pressed="layoutEditMode"
+                :title="layoutEditLabel"
+                :aria-label="layoutEditLabel"
+              >
+                <n-icon class="compact-icon" :component="TextOutline" />
+                <span class="tool-label">{{ layoutEditLabel }}</span>
+              </n-button>
+              <n-button
+                v-if="layoutEditMode && isDoubleSided && props.rows && props.canFlip"
+                :type="singleFocusInEdit ? 'primary' : 'default'"
+                secondary
+                @click="toggleSingleFocus"
+                data-layout-focus
+                :aria-pressed="singleFocusInEdit"
+                :title="lt(singleFocusInEdit ? 'paired' : 'single')"
+                :aria-label="lt(singleFocusInEdit ? 'paired' : 'single')"
+              >
+                <n-icon class="compact-icon" :component="singleFocusInEdit ? BrowsersOutline : ScanOutline" />
+                <span class="tool-label">{{ lt(singleFocusInEdit ? 'single' : 'paired') }}</span>
+              </n-button>
+              <n-button
+                v-if="layoutEditMode && docked"
+                :type="props.formCollapsed ? 'primary' : 'default'"
+                secondary
+                @click="$emit('toggle-form-collapse')"
+                :title="lt(props.formCollapsed ? 'expand' : 'collapse')"
+                :aria-label="lt(props.formCollapsed ? 'expand' : 'collapse')"
+              >
+                <n-icon class="compact-icon" :component="props.formCollapsed ? ExpandOutline : ContractOutline" />
+                <span class="tool-label">{{ lt(props.formCollapsed ? 'expand' : 'collapse') }}</span>
+              </n-button>
+            </n-button-group>
+          </div>
+        </Teleport>
       </template>
 
       <!-- 空状态占位符 -->
@@ -216,13 +238,16 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onUnmounted, watch, nextTick } from 'vue';
-import { ExpandOutline, ScanOutline, ImageOutline, Close, AddOutline, RemoveOutline, CopyOutline } from '@vicons/ionicons5';
+import { ref, reactive, shallowReactive, computed, onMounted, onUnmounted, watch, nextTick } from 'vue';
+import { ExpandOutline, ScanOutline, ImageOutline, Close, AddOutline, RemoveOutline, CopyOutline, TextOutline, BrowsersOutline, ContractOutline } from '@vicons/ionicons5';
 import { useMessage } from 'naive-ui';
 import { useI18n } from 'vue-i18n';
 import CardLayoutOverlay from './CardLayoutOverlay.vue';
 import CardLayoutToolbar from './CardLayoutToolbar.vue';
 import CardVectorLayer from './CardVectorLayer.vue';
+import { applyMoves, arrangeBlocks, bounds, canArrange, clampMove, pendingLayout, selectedBlocks, selectionKey,
+  type Arrangement, type Delta, type Move } from '@/utils/cardLayout';
+import { useLayoutText } from '@/utils/cardLayoutMessages';
 import type { CardTextLayout, CardVectorPreview, TextLayoutOverride } from '@/api/types';
 
 interface Props {
@@ -235,6 +260,7 @@ interface Props {
   // 新增：是否显示加载动画
   isLoading?: boolean;
   isMobile?: boolean;
+  active?: boolean;
   docked?: boolean;
   canSplit?: boolean;
   canFlip?: boolean;
@@ -246,23 +272,25 @@ interface Props {
   formCollapsed?: boolean;
 }
 
-const props = defineProps<Props>();
+const props = withDefaults(defineProps<Props>(), { active: true });
 
 const emit = defineEmits<{
   'toggle': [];
   'expand': [];
   'switch-layout': [];
   'update-side': [side: 'front' | 'back'];
-  'update-layout-overrides': [side: 'front' | 'back', overrides: TextLayoutOverride[]];
+  'update-layout-overrides': [side: 'front' | 'back', overrides: TextLayoutOverride[], group?: string];
   'layout-mode-change': [active: boolean];
   'toggle-form-collapse': [];
 }>();
 
 const message = useMessage();
 const { t } = useI18n();
+const lt = useLayoutText();
 
 // 移动端检测
 const isMobile = computed(() => props.isMobile);
+const rowControls = ref<HTMLElement | null>(null);
 
 // 双面卡牌状态
 const currentDisplaySide = computed(() => props.currentSide);
@@ -497,9 +525,32 @@ const resetImageView = () => {
 const spacePressed = ref(false);
 const selectedIndices = ref<number[]>([]);
 const selectionLabel = ref('');
-const pendingNudgeDelta = ref({ x: 0, y: 0 });
+const selectionSide = ref<Side>();
+const snapEnabled = ref(true);
+const renderedOverrides = shallowReactive<{ front: TextLayoutOverride[]; back: TextLayoutOverride[] }>({ front: [], back: [] });
+const visibleLayout = computed(() => {
+  const front = props.textLayout?.front;
+  const back = props.textLayout?.back;
+  return {
+    front: front && pendingLayout(front, renderedOverrides.front, sideOverrides('front')),
+    back: back && pendingLayout(back, renderedOverrides.back, sideOverrides('back')),
+  };
+});
 
-const sideTextLayout = (side: Side): CardTextLayout | undefined => props.textLayout?.[side];
+const sideTextLayout = (side: Side): CardTextLayout | undefined => visibleLayout.value[side];
+const activeBlocks = computed(() => {
+  const layout = sideTextLayout(currentDisplaySide.value);
+  return layout ? selectedBlocks(layout, selectedIndices.value) : [];
+});
+const arrangedBlockCount = computed(() =>
+  canArrange(activeBlocks.value, selectedIndices.value) ? activeBlocks.value.length : 0,
+);
+const displaySelectionLabel = computed(() => arrangedBlockCount.value
+  ? activeBlocks.value.map(({ text }) => {
+      const snippet = Array.from(text.trim().replace(/\s+/g, ' '));
+      return snippet.length > 14 ? snippet.slice(0, 14).join('') + '…' : snippet.join('');
+    }).join(' · ')
+  : selectionLabel.value);
 const sideVectorPreview = (side: Side): CardVectorPreview | undefined => props.vectorPreview?.[side];
 const vectorReady = reactive({ front: false, back: false });
 const displayStageImage = (side: Side): string => {
@@ -511,15 +562,17 @@ const displayStageImage = (side: Side): string => {
 };
 const sideOverrides = (side: Side): TextLayoutOverride[] => props.layoutOverrides?.[side] || [];
 const activeSideOverrides = computed(() => sideOverrides(currentDisplaySide.value));
+const layoutEditLabel = computed(() => {
+  const count = activeSideOverrides.value.length;
+  return count ? `${lt('layout')} (${count})` : lt('layout');
+});
 const otherSide = computed<Side>(() => (currentDisplaySide.value === 'front' ? 'back' : 'front'));
-const otherSideLabel = computed(() => (otherSide.value === 'back' ? '反面' : '正面'));
+const otherSideLabel = computed(() => sideLabel(otherSide.value));
 const canSyncOtherSide = computed(() => {
   if (!isDoubleSided.value) return false;
   const targetLayout = sideTextLayout(otherSide.value);
   return !!targetLayout?.blocks?.length;
 });
-
-const selectionKey = (indices: number[]) => [...indices].sort((a, b) => a - b).join(',');
 
 const activeOverrideDraft = computed<Partial<TextLayoutOverride>>(() => {
   if (!selectedIndices.value.length) return {};
@@ -545,7 +598,10 @@ const selectionWidth = computed(() => {
 
 const toggleLayoutEditMode = () => {
   layoutEditMode.value = !layoutEditMode.value;
-  if (!layoutEditMode.value) clearSelection();
+  if (!layoutEditMode.value) {
+    clearSelection();
+    releaseKeys();
+  }
   emit('layout-mode-change', layoutEditMode.value);
   nextTick(() => {
     if (layoutEditMode.value && singleFocusInEdit.value) {
@@ -568,11 +624,14 @@ const toggleSingleFocus = () => {
 };
 
 const clearSelection = () => {
+  selectionSide.value = undefined;
   selectedIndices.value = [];
   selectionLabel.value = '';
 };
 
 const handleOverlaySelect = (side: Side, indices: number[], label: string) => {
+  if (!props.active) return;
+  selectionSide.value = side;
   switchSide(side);
   selectedIndices.value = [...indices].sort((a, b) => a - b);
   selectionLabel.value = label;
@@ -597,17 +656,50 @@ const upsertOverride = (side: Side, indices: number[], label: string, changes: P
   emit('update-layout-overrides', side, list);
 };
 
-const handleOverlayNudge = (side: Side, dx: number, dy: number, trackVisual = true) => {
-  if (!selectedIndices.value.length) return;
-  if (trackVisual) {
-    pendingNudgeDelta.value = { x: pendingNudgeDelta.value.x + dx, y: pendingNudgeDelta.value.y + dy };
+function commitMoves(side: Side, moves: Move[], group?: string) {
+  if (!moves.length || selectionSide.value !== side || side !== currentDisplaySide.value) return;
+  const list = applyMoves(sideOverrides(side), moves, () => `ov_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+  emit('update-layout-overrides', side, list, group);
+}
+
+function handleOverlayNudge(side: Side, dx: number, dy: number, group?: string) {
+  if (!props.active) return;
+  const layout = sideTextLayout(side);
+  if (!layout || !selectedIndices.value.length || side !== selectionSide.value) return;
+  const selected = new Set(selectedIndices.value);
+  const boxes = layout.items.filter(item => selected.has(item.idx))
+    .map(({ x, y, w, h }) => [x, y, x + w, y + h] as [number, number, number, number]);
+  if (!boxes.length) return;
+  const delta = clampMove(bounds(boxes), { x: dx, y: dy }, layout);
+  if (!delta.x && !delta.y) return;
+  const moves = canArrange(activeBlocks.value, selectedIndices.value)
+    ? activeBlocks.value.map(block => ({ indices: block.indices.filter(idx => selected.has(idx)), label: block.label, delta }))
+    : [{ indices: selectedIndices.value, label: selectionLabel.value, delta }];
+  commitMoves(side, moves, group);
+}
+
+function handleArrange(action: Arrangement) {
+  const side = currentDisplaySide.value;
+  const layout = sideTextLayout(side);
+  if (!layout || !canArrange(activeBlocks.value, selectedIndices.value)) return;
+  const moves = arrangeBlocks(layout, selectedIndices.value, action);
+  if (!moves.length && (action === 'horizontal' || action === 'vertical')) {
+    const axis = action === 'horizontal' ? 0 : 1;
+    const frame = bounds(activeBlocks.value.map(block => block.bbox));
+    const size = activeBlocks.value.reduce((total, block) => total + block.bbox[axis + 2] - block.bbox[axis], 0);
+    if (size > frame[axis + 2] - frame[axis]) message.warning(lt('noSpace'));
   }
-  const cur = activeOverrideDraft.value;
-  upsertOverride(side, selectedIndices.value, selectionLabel.value, {
-    dx: Math.round((cur.dx || 0) + dx),
-    dy: Math.round((cur.dy || 0) + dy),
-  });
-};
+  commitMoves(side, moves);
+}
+
+function selectedOverrideKeys() {
+  const selected = new Set(selectedIndices.value);
+  const keys = new Set([selectionKey(selectedIndices.value)]);
+  for (const block of activeBlocks.value) {
+    keys.add(selectionKey(block.indices.filter(idx => selected.has(idx))));
+  }
+  return keys;
+}
 
 const handleToolbarPatch = (changes: Partial<TextLayoutOverride>) => {
   if (!selectedIndices.value.length) return;
@@ -616,9 +708,11 @@ const handleToolbarPatch = (changes: Partial<TextLayoutOverride>) => {
 
 const handleResetCurrent = () => {
   if (!selectedIndices.value.length) return;
-  const key = selectionKey(selectedIndices.value);
-  const next = activeSideOverrides.value.filter((ov) => selectionKey(ov.indices) !== key);
-  emit('update-layout-overrides', currentDisplaySide.value, next);
+  const keys = selectedOverrideKeys();
+  const next = activeSideOverrides.value.filter(ov => !keys.has(selectionKey(ov.indices)));
+  if (next.length !== activeSideOverrides.value.length) {
+    emit('update-layout-overrides', currentDisplaySide.value, next);
+  }
 };
 
 const handleClearAll = () => {
@@ -663,7 +757,7 @@ const mapOverrideToOtherSide = (
   if (!fromLayout?.blocks?.length || !toLayout?.blocks?.length) return null;
 
   const srcBlock = findContainingBlock(fromLayout, ov.indices);
-  if (!srcBlock) return null;
+  if (!srcBlock || !ov.indices.every(idx => srcBlock.indices.includes(idx))) return null;
 
   const fromSameRegion = fromLayout.blocks.filter((b) => b.region === srcBlock.region);
   const ord = fromSameRegion.findIndex((b) => b.id === srcBlock.id);
@@ -671,29 +765,31 @@ const mapOverrideToOtherSide = (
   if (!toSameRegion.length) return null;
 
   const srcTextTrim = (srcBlock.text || '').trim();
-  let dstBlock =
-    (srcTextTrim ? toSameRegion.find((b) => (b.text || '').trim() === srcTextTrim) : undefined) ||
-    (ord >= 0 && ord < toSameRegion.length ? toSameRegion[ord] : undefined) ||
-    toSameRegion[0];
+  const matches = srcTextTrim ? toSameRegion.filter(b => b.text.trim() === srcTextTrim) : [];
+  const dstBlock = matches.length === 1 ? matches[0] : toSameRegion[ord];
 
   if (!dstBlock || !dstBlock.indices.length) return null;
 
-  // 默认同步到对侧整个对应文本栏；若当前仅框选了块内部分文字且对侧同名子串可精确匹配，则同步到对应子串
+  // 局部微调只同步精确匹配的字形，防止误改整个文本栏。
   let targetIndices = [...dstBlock.indices].sort((a, b) => a - b);
   let targetLabel = dstBlock.label;
   const sortedSrcIndices = [...ov.indices].sort((a, b) => a - b);
   const isPartial = sortedSrcIndices.length < srcBlock.indices.length;
   if (isPartial) {
     const partialText = extractSelectedText(fromLayout, sortedSrcIndices);
-    const dstSorted = [...dstBlock.indices].sort((a, b) => a - b);
-    const dstFullText = extractSelectedText(toLayout, dstSorted);
-    if (partialText && dstFullText) {
-      const pos = dstFullText.indexOf(partialText);
-      if (pos >= 0 && pos + sortedSrcIndices.length <= dstSorted.length) {
-        targetIndices = dstSorted.slice(pos, pos + sortedSrcIndices.length);
-        targetLabel = `${dstBlock.region.split('与')[0]} · ${partialText.slice(0, 14)}${partialText.length > 14 ? '…' : ''}`;
+    if (!partialText) return null;
+    const text = new Map(toLayout.items.map(item => [item.idx, item.text]));
+    const matching: number[][] = [];
+    for (let start = 0; start < targetIndices.length; start++) {
+      let candidate = '';
+      for (let end = start; end < targetIndices.length && candidate.length < partialText.length; end++) {
+        candidate += text.get(targetIndices[end]) ?? '';
+        if (candidate === partialText) matching.push(targetIndices.slice(start, end + 1));
       }
     }
+    if (matching.length !== 1) return null;
+    targetIndices = matching[0];
+    targetLabel = partialText.slice(0, 14);
   }
 
   // 若使用了「填满空白」，按对侧文本栏区域宽度比例平滑换算
@@ -750,7 +846,7 @@ const hasEffectiveTweak = (ov: Partial<TextLayoutOverride>): boolean => {
     (ov.line_height_delta && ov.line_height_delta !== 0) ||
     (ov.fill_width && ov.fill_width > 0) ||
     (ov.wrap_width && ov.wrap_width > 0) ||
-    (ov.align && ov.align !== '') ||
+    ov.align ||
     ov.merge_line ||
     (ov.break_before && ov.break_before.length > 0)
   );
@@ -767,108 +863,116 @@ const upsertOverrideIntoList = (list: TextLayoutOverride[], nextOv: TextLayoutOv
   return list;
 };
 
-const handleSyncCurrentToOther = () => {
-  if (!canSyncOtherSide.value || !selectedIndices.value.length) return;
-  const fromSide = currentDisplaySide.value;
-  const toSide = otherSide.value;
-  const curKey = selectionKey(selectedIndices.value);
-  const existing = activeSideOverrides.value.find((ov) => selectionKey(ov.indices) === curKey);
-  if (!existing || !hasEffectiveTweak(existing)) {
-    message.warning('当前选中的文本栏尚未微调，请先调整后再同步');
-    return;
-  }
-
-  const mapped = mapOverrideToOtherSide(existing, fromSide, toSide);
-  if (!mapped) {
-    const srcBlock = findContainingBlock(sideTextLayout(fromSide), existing.indices);
-    const regionName = srcBlock?.region || selectionLabel.value || '该文本栏';
-    message.warning(`${otherSideLabel.value}未找到对应的「${regionName}」文本栏`);
-    return;
-  }
-
-  const nextList = sideOverrides(toSide).map((ov) => ({ ...ov, indices: [...ov.indices] }));
-  upsertOverrideIntoList(nextList, mapped.target);
-  emit('update-layout-overrides', toSide, nextList);
-  message.success(`已将「${mapped.sourceLabel}」同步到${otherSideLabel.value}「${mapped.targetLabel}」`);
-};
-
-const handleSyncAllToOther = () => {
+function syncOverrides(onlySelected: boolean) {
   if (!canSyncOtherSide.value) return;
   const fromSide = currentDisplaySide.value;
   const toSide = otherSide.value;
-  const sourceList = activeSideOverrides.value.filter((ov) => hasEffectiveTweak(ov));
-  if (!sourceList.length) {
-    message.warning('当前面暂无可同步的排版微调');
+  const keys = selectedOverrideKeys();
+  const source = activeSideOverrides.value.filter(ov =>
+    hasEffectiveTweak(ov) && (!onlySelected || keys.has(selectionKey(ov.indices))));
+  if (!source.length) {
+    message.warning(lt('noChanges'));
     return;
   }
-
-  const nextList = sideOverrides(toSide).map((ov) => ({ ...ov, indices: [...ov.indices] }));
-  let synced = 0;
-  let skipped = 0;
-  for (const ov of sourceList) {
+  const nextList = [...sideOverrides(toSide)];
+  let count = 0;
+  const synced = new Set<string>();
+  for (const ov of source) {
     const mapped = mapOverrideToOtherSide(ov, fromSide, toSide);
-    if (mapped) {
-      upsertOverrideIntoList(nextList, mapped.target);
-      synced++;
-    } else {
-      skipped++;
-    }
+    if (!mapped) continue;
+    const key = selectionKey(mapped.target.indices);
+    if (synced.has(key)) continue;
+    synced.add(key);
+    upsertOverrideIntoList(nextList, mapped.target);
+    count++;
   }
-
-  if (synced === 0) {
-    message.warning(`${otherSideLabel.value}未找到可匹配的对应文本栏`);
+  const side = otherSideLabel.value;
+  if (!count) {
+    message.warning(lt('noMatch', { side }));
     return;
   }
-
   emit('update-layout-overrides', toSide, nextList);
-  if (skipped > 0) {
-    message.success(`已同步 ${synced} 项排版微调到${otherSideLabel.value}（跳过 ${skipped} 项无对应文本栏）`);
-  } else {
-    message.success(`已将全部 ${synced} 项排版微调同步到${otherSideLabel.value}`);
-  }
-};
+  const skipped = source.length - count;
+  message.success(lt(skipped ? 'skipped' : 'synced', { count, side, skipped }));
+}
 
-const handleLayoutKeydown = (e: KeyboardEvent) => {
-  if (!layoutEditMode.value) return;
-  const tag = (e.target as HTMLElement | null)?.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement | null)?.isContentEditable) return;
-  if (e.code === 'Space') {
+let nudgeGroup: string | undefined;
+function handleViewerSpace(event: KeyboardEvent, side: Side) {
+  if (!props.active) return;
+  event.preventDefault();
+  if (!layoutEditMode.value) switchSide(side);
+  else spacePressed.value = true;
+}
+
+const handleLayoutKeydown = (event: KeyboardEvent) => {
+  if (!props.active || !layoutEditMode.value || event.defaultPrevented || event.isComposing || event.keyCode === 229
+    || event.ctrlKey || event.metaKey || event.altKey) return;
+  const target = event.target as HTMLElement | null;
+  if (target?.isContentEditable || target?.closest('input,textarea,select,button,[role="textbox"],[role="dialog"]')) return;
+  if (target && target !== document.body && !canvasArea.value?.contains(target)) return;
+  if (event.code === 'Space') {
     spacePressed.value = true;
-    e.preventDefault();
+    event.preventDefault();
     return;
   }
   if (!selectedIndices.value.length) return;
-  const step = e.shiftKey ? 5 : 1;
-  if (e.key === 'ArrowLeft') { e.preventDefault(); handleOverlayNudge(currentDisplaySide.value, -step, 0); }
-  else if (e.key === 'ArrowRight') { e.preventDefault(); handleOverlayNudge(currentDisplaySide.value, step, 0); }
-  else if (e.key === 'ArrowUp') { e.preventDefault(); handleOverlayNudge(currentDisplaySide.value, 0, -step); }
-  else if (e.key === 'ArrowDown') { e.preventDefault(); handleOverlayNudge(currentDisplaySide.value, 0, step); }
-  else if (e.key === 'Escape') { clearSelection(); }
+  if (event.key === 'Escape') {
+    clearSelection();
+    return;
+  }
+  const step = event.shiftKey ? 5 : 1;
+  const arrows: Record<string, Delta> = {
+    ArrowLeft: { x: -step, y: 0 }, ArrowRight: { x: step, y: 0 },
+    ArrowUp: { x: 0, y: -step }, ArrowDown: { x: 0, y: step },
+  };
+  const delta = arrows[event.key];
+  if (!delta) return;
+  event.preventDefault();
+  if (!event.repeat || !nudgeGroup) nudgeGroup = `layout-${event.key}-${event.timeStamp}`;
+  handleOverlayNudge(currentDisplaySide.value, delta.x, delta.y, nudgeGroup);
 };
 
-const handleLayoutKeyup = (e: KeyboardEvent) => {
-  if (e.code === 'Space') spacePressed.value = false;
+const handleLayoutKeyup = (event: KeyboardEvent) => {
+  if (event.code === 'Space') spacePressed.value = false;
+  if (event.key.startsWith('Arrow')) nudgeGroup = undefined;
 };
 
+function releaseKeys() {
+  spacePressed.value = false;
+  nudgeGroup = undefined;
+}
 onMounted(() => {
   window.addEventListener('keydown', handleLayoutKeydown);
   window.addEventListener('keyup', handleLayoutKeyup);
+  window.addEventListener('blur', releaseKeys);
 });
 onUnmounted(() => {
   window.removeEventListener('keydown', handleLayoutKeydown);
   window.removeEventListener('keyup', handleLayoutKeyup);
+  window.removeEventListener('blur', releaseKeys);
 });
 
-watch(() => props.textLayout, () => {
-  pendingNudgeDelta.value = { x: 0, y: 0 };
-});
+for (const side of sides) {
+  watch(() => props.textLayout?.[side], layout => {
+    renderedOverrides[side] = sideOverrides(side);
+    if (selectionSide.value !== side) return;
+    const available = new Set(layout?.items.map(item => item.idx));
+    if (selectedIndices.value.some(idx => !available.has(idx))) clearSelection();
+  }, { immediate: true });
+}
 
-watch([() => props.imageKey, currentDisplaySide], () => {
+watch(() => props.imageKey, () => {
   clearSelection();
-  pendingNudgeDelta.value = { x: 0, y: 0 };
+  releaseKeys();
+  renderedOverrides.front = sideOverrides('front');
+  renderedOverrides.back = sideOverrides('back');
+});
+
+watch(currentDisplaySide, side => {
+  if (selectionSide.value !== side) clearSelection();
   if (layoutEditMode.value && singleFocusInEdit.value) {
     nextTick(() => {
-      views[currentDisplaySide.value].manual = false;
+      views[side].manual = false;
       fitToContainer();
     });
   }
@@ -877,7 +981,7 @@ watch([() => props.imageKey, currentDisplaySide], () => {
 // 【修复】开始拖拽 - PC端专用
 const startImageDrag = (event: MouseEvent, side: Side) => {
   // 如果是移动端，阻止PC端的拖拽
-  if (isMobile.value) return;
+  if (!props.active || isMobile.value) return;
   // 排版微调模式下：中键 或 空格+左键 拖动画布，普通左键交给框选/文字拖拽
   if (layoutEditMode.value && event.button === 0 && !spacePressed.value) return;
 
@@ -1009,6 +1113,13 @@ watch(() => props.imageKey, () => {
   nextTick(fitAutomaticView);
 });
 
+watch(() => props.active, active => {
+  if (active) return;
+  releaseKeys();
+  stopImageDrag();
+  isTouching.value = false;
+});
+
 // 导出方法供父组件调用
 defineExpose({
   resetImageView,
@@ -1018,13 +1129,8 @@ defineExpose({
 
 // 清理事件监听器
 onUnmounted(() => {
-  document.removeEventListener('mousemove', handleImageDrag);
-  document.removeEventListener('mouseup', stopImageDrag);
+  stopImageDrag();
   observer.disconnect();
-
-  if (dragAnimationFrameId) {
-    cancelAnimationFrame(dragAnimationFrameId);
-  }
 });
 </script>
 
@@ -1114,19 +1220,15 @@ onUnmounted(() => {
   align-items: center;
 }
 
-.card-side-switch, .image-controls {
+.card-side-switch {
   display: flex;
   justify-content: center;
-  padding: 10px;
+  padding: 10px 10px 2px;
   flex: none;
 }
-.card-side-switch { padding-bottom: 2px; }
 .card-side-switch :deep(.n-button) { min-width: 64px; }
-.image-controls { padding-top: 4px; padding-bottom: 14px; }
-.tool-label { margin-left: 6px; }
-@container (max-width: 435px) {
-  .tool-label { display: none; }
-}
+.image-controls :deep(.n-icon:not(.compact-icon)) + .tool-label { margin-left: 6px; }
+.image-controls :deep(.compact-icon) { display: none; }
 .canvas-area {
   min-height: 0;
   display: flex;
@@ -1157,10 +1259,15 @@ onUnmounted(() => {
   width: 100%;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
+  gap: 4px 8px;
 }
 .preview-actions { grid-column: 3; justify-self: end; }
+.rows .preview-heading { grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr); }
+.row-controls { grid-column: 2; justify-self: center; min-width: 0; max-width: 100%; }
 .face-strip {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: 2px;
   background: var(--bg-2);
   border: 1px solid var(--line-2);
@@ -1172,8 +1279,8 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 30px;
-  min-width: 62px;
+  min-height: 30px;
+  min-width: 0;
   padding: 0 10px;
   color: var(--fg-2);
   font-size: var(--fs-sm);
@@ -1188,43 +1295,59 @@ onUnmounted(() => {
 }
 .face-strip img { width: 28px; height: 24px; object-fit: contain; }
 .rows .has-switch .pane-title { display: none; }
-.rows .face-strip { justify-self: start; }
-@container (max-width: 495px) {
-  .has-switch .pane-title { display: none; }
-  .face-strip { justify-self: start; }
-}
-@container (max-width: 390px) {
-  .face-strip img { display: none; }
-}
+.rows .face-strip { grid-column: 1; justify-self: start; }
 .image-controls {
   box-sizing: border-box;
-  height: var(--pane-footer-h);
+  min-height: var(--pane-footer-h);
   flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0 10px;
+  padding: 4px 10px;
   border-top: 1px solid var(--line);
   background: var(--bg-2);
 }
+.image-controls :deep(.n-button-group) {
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 100%;
+}
 .rows .image-controls {
-  height: var(--pane-header-h);
-  position: absolute;
-  top: 0;
-  left: 50%;
-  transform: translateX(-50%);
+  min-height: 0;
+  padding: 0;
   border: none;
   background: transparent;
+}
+@container (max-width: 1200px) {
+  .rows .preview-heading {
+    display: flex;
+    flex-wrap: wrap;
+    padding-block: 4px;
+  }
+  .rows .row-controls {
+    flex: 1 1 max-content;
+    min-width: 0;
+  }
+  .rows .preview-actions { margin-inline-start: auto; }
+  .rows .tool-label { display: none; }
+  .rows .image-controls :deep(.compact-icon) { display: inline-flex; }
 }
 @container (max-width: 680px) {
   .rows .face-strip img { display: none; }
 }
-@container (max-width: 740px) {
-  .rows .tool-label { display: none; }
+@container (max-width: 550px) {
+  .rows .row-controls { order: 1; flex-basis: 100%; }
 }
 @container (max-width: 495px) {
-  .rows .face-strip img { display: none; }
-  .rows .image-controls { left: 56%; }
+  .has-switch .pane-title { display: none; }
+  .face-strip { grid-column: 1; justify-self: start; }
+}
+@container (max-width: 435px) {
+  .tool-label { display: none; }
+  .image-controls :deep(.compact-icon) { display: inline-flex; }
+}
+@container (max-width: 390px) {
+  .face-strip img { display: none; }
 }
 
 /* 卡牌加载动画样式 */

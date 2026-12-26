@@ -322,7 +322,7 @@ class ContentPackageManager:
     # ==================== ArkhamDB导出功能 ====================
 
     def export_to_arkhamdb(self, output_path: str = None, use_build_code: bool = False,
-                           incremental: Optional[BuildExport] = None) -> Dict[str, Any]:
+                           incremental: Optional[BuildExport] = None, *, export_avif: bool = False) -> Dict[str, Any]:
         """
         导出为ArkhamDB格式
         Args:
@@ -612,9 +612,14 @@ class ContentPackageManager:
             if not output_path:
                 output_path = self._generate_output_path(use_build_code)
             stats = {}
+            avif = None
             if incremental:
                 if incremental.changed and not image_base:
                     self._validate_image_urls({"data": {"cards": incremental.changed}})
+                if export_avif:
+                    # 卡图整批渲染成功后再发布引用它们的 JSON 和索引。
+                    incremental.validate_rows(arkhamdb_data)
+                    avif = export_images(self, state=incremental)
                 stats = incremental.save(arkhamdb_data)
                 self._add_log(f"JSON 转换 {stats['converted']} 张，复用 {stats['reused']} 张，"
                               f"移除 {stats['removed']} 张。" + ("已更新文件" if stats["written"] else "内容未变，未写入"))
@@ -625,7 +630,7 @@ class ContentPackageManager:
 
             self._add_log(f"成功导出{mode_label}格式文件: {output_path}")
             self._add_log(f"导出数组共 {len(converted_cards)} 条记录")
-            return {
+            result = {
                 "success": True,
                 "failed_cards": failed_cards,
                 "json_stats": stats,
@@ -633,6 +638,9 @@ class ContentPackageManager:
                 "output_path": output_path,
                 "logs": self.logs.copy()
             }
+            if avif is not None:
+                result.update(avif=avif, avif_files=avif["saved_files"])
+            return result
 
         except Exception as e:
             error_msg = f"导出{mode_label}格式失败: {e}"
@@ -920,14 +928,8 @@ class ContentPackageManager:
             try:
                 output_path = output_path or self._generate_output_path()
                 state = BuildExport(output_path)
-                result = self.export_to_arkhamdb(output_path, use_build_code=True, incremental=state)
-                if result.get("success") and export_avif:
-                    try:
-                        avif = export_images(self, state=state)
-                    except Exception as exc:
-                        raise ValueError(f'JSON 已就绪，卡图未全部导出。请修复后再次导出以重试。{exc}') from exc
-                    result.update(avif=avif, avif_files=avif["saved_files"], logs=self.logs.copy())
-                return result
+                return self.export_to_arkhamdb(output_path, use_build_code=True, incremental=state,
+                                               export_avif=export_avif)
             except Exception as exc:
                 self._add_log(f"导出失败：{exc}")
                 return {"success": False, "error": str(exc), "logs": self.logs.copy()}
@@ -1244,7 +1246,7 @@ class ContentPackageManager:
         """
         try:
             self.logs = []
-            self._add_log("开始导出PNP PDF...")
+            self._add_log("开始导出PNP图片..." if mode == "images" else "开始导出PNP PDF...")
 
             # 获取内容包的卡牌列表
             cards = self.content_package.get('cards', [])
@@ -1257,11 +1259,15 @@ class ContentPackageManager:
 
             self._add_log(f"找到 {len(cards)} 张卡牌")
 
-            # 构建输出路径
+            # 支持包内子目录，防止绝对路径或上级目录跳出内容包。
+            package_dir = os.path.realpath(self.workspace_manager._get_absolute_path('ContentPackage'))
             output_path = self.workspace_manager._get_absolute_path(
                 os.path.join('ContentPackage', output_filename)
             )
-            os.makedirs(os.path.dirname(output_path), exist_ok=True)
+            target_dir = os.path.dirname(output_path)
+            if os.path.commonpath([package_dir, os.path.realpath(target_dir)]) != package_dir:
+                raise ValueError("PNP输出路径必须位于内容包目录内")
+            os.makedirs(target_dir, exist_ok=True)
 
             # 创建PNP导出器，传递日志回调
             pnp_exporter = PNPExporter(export_params, self.workspace_manager, task_id=task_id,
@@ -1279,15 +1285,11 @@ class ContentPackageManager:
             self.logs.extend(result.get('logs', []))
 
             if result.get('success'):
-                self._add_log(f"PNP PDF导出成功: {output_path}")
-                return {
-                    'success': True,
-                    'output_path': output_path,
-                    'cards_exported': result.get('cards_exported', 0),
-                    'logs': self.logs
-                }
+                actual_path = result.get('output_path', output_path)
+                self._add_log(f"PNP导出成功: {result.get('output_dir') or actual_path}")
+                return {**result, 'output_path': actual_path, 'logs': self.logs}
             else:
-                self._add_log(f"PNP PDF导出失败: {result.get('error', 'Unknown error')}")
+                self._add_log(f"PNP导出失败: {result.get('error', 'Unknown error')}")
                 return {
                     'success': False,
                     'error': result.get('error', 'Unknown error'),
@@ -1295,7 +1297,7 @@ class ContentPackageManager:
                 }
 
         except Exception as e:
-            self._add_log(f"导出PNP PDF失败: {e}")
+            self._add_log(f"导出PNP失败: {e}")
             return {
                 'success': False,
                 'error': str(e),

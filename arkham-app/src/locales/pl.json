@@ -219,6 +219,7 @@
         "unsaved": "Niezapisane",
         "reload": "Ponów",
         "previewFailed": "Podgląd nie powiódł się. Sprawdź kartę i spróbuj ponownie.",
+        "versionConflict": "Plik zmieniono lub usunięto. Zachowano wersję roboczą. Sprawdź plik i wykonaj kopię zmian przed ponownym otwarciem. {path}",
         "reset": "Wyczyść tę twarz karty? Zapisywanie nadpisze plik.",
         "more": "Więcej"
       },
@@ -521,6 +522,8 @@
           "createCardSuccess": "Karta utworzona pomyślnie",
           "createCardFailed": "Nie udało się utworzyć karty",
           "createCardFailedRetry": "Nie udało się utworzyć karty, proszę spróbować ponownie",
+          "saveBeforeChange": "Przed usunięciem plików lub zmianą ich typu zapisz odpowiednie wersje robocze.",
+          "changePending": "Poczekaj na zakończenie operacji na plikach.",
           "renameSuccess": "Zmień nazwę z powodzeniem",
           "renameFailed": "Nie udało się zmienić nazwy",
           "renameFailedRetry": "Nie udało się zmienić nazwy, proszę spróbować ponownie",

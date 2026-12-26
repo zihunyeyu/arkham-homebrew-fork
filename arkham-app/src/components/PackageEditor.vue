@@ -162,6 +162,12 @@
             <div class="cards-header">
               <h4>{{ $t('contentPackage.editor.sections.cards') }}</h4>
               <n-space>
+                <n-button v-if="packageData.cards?.length" size="small" @click="previewQueue.refresh(packageData, true)">
+                  <template #icon>
+                    <n-icon :component="RefreshOutline" />
+                  </template>
+                  {{ t('contentPackage.common.refresh') }}
+                </n-button>
                 <n-button
                   v-if="v2Cards.length > 0"
                   type="warning"
@@ -251,7 +257,8 @@
                       :class="hasCloudUrls(card) ? 'cloud-status-icon' : 'local-status-icon'" />
                   </div>
 
-                  <div class="card-preview card-preview-clickable" @click="emitOpenCard(card.filename)">
+                  <div v-preview-visible="card.filename" class="card-preview card-preview-clickable"
+                    @click="emitOpenCard(card.filename)">
                     <div v-if="getCardStatus(card.filename).isGenerating" class="preview-loading">
                       <n-spin size="small" />
                     </div>
@@ -733,8 +740,8 @@
                     </template>
                     {{ $t('contentPackage.pnp.exportLogs.exporting') }}
                   </n-tag>
-                  <n-tag v-else-if="pnpExportResult?.output_path" type="success">{{ $t('contentPackage.pnp.exportLogs.exportComplete') }}</n-tag>
-                  <n-button v-if="pnpExportResult?.output_path && !exportingToPnp" type="warning" size="small" @click="openPnpFileLocation">
+                  <n-tag v-else-if="pnpOutputDirectory" type="success">{{ $t('contentPackage.pnp.exportLogs.exportComplete') }}</n-tag>
+                  <n-button v-if="pnpOutputDirectory && !exportingToPnp" type="warning" size="small" @click="openPnpFileLocation">
                     <template #icon>
                       <n-icon :component="FolderOutline" />
                     </template>
@@ -1031,7 +1038,7 @@
 import SteamUploadGuide from './SteamUploadGuide.vue';
 import { isLocalImage, isRemoteImage, isStagedImage } from '@/utils/ttsImages';
 import { readPosition, remember } from '@/utils/workspaceSession';
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount, type ObjectDirective } from 'vue';
 import {
   useMessage,
   type FormInst,
@@ -1067,6 +1074,7 @@ import { packageImageId } from '@/types/content-package';
 import { selectedCardPaths, type CardSelection } from '@/utils/packageFiles';
 import { TtsExportService, WorkspaceService } from '@/api';
 import { CardService } from '@/api/card-service';
+import { createPackagePreviewQueue, type PackageCardSource, type PackageCardStatus } from '@/utils/packagePreviews';
 import { ConfigService } from '@/api/config-service';
 import { ImageHostService } from '@/api/image-host-service';
 import { ContentPackageService } from '@/api/content-package-service';
@@ -1104,7 +1112,9 @@ const emit = defineEmits<Emits>();
 
 // 打开卡牌编辑页（由父级跳转到工作区主页面并选中该卡）
 const emitOpenCard = (filename: string) => {
-  if (filename) emit('open-card', filename);
+  if (!filename) return;
+  abortPreviewGeneration();
+  emit('open-card', filename);
 };
 
 const message = useMessage();
@@ -1256,7 +1266,14 @@ const modStoryKindOptions = computed(() => [
 // PNP导出状态
 const exportingToPnp = ref(false);
 const pnpExportLogs = ref<string[]>([]);
-const pnpExportResult = ref<any>(null);
+const pnpExportResult = ref<{ output_dir?: string; output_path?: string } | null>(null);
+const pnpOutputDirectory = computed(() => {
+  const result = pnpExportResult.value;
+  if (result?.output_dir) return result.output_dir;
+  const path = result?.output_path || '';
+  const separator = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  return separator > 0 ? path.slice(0, separator) : '';
+});
 const pnpExportMode = ref<'single_card' | 'print_sheet' | 'images'>('single_card');
 const pnpPaperSize = ref('A4');
 const pnpOutputFilename = ref('pnp_export');
@@ -1342,21 +1359,8 @@ onMounted(() => {
   void loadPnpExportParams();
 });
 
-// 卡牌预览生成队列
-const previewGenerationQueue = ref<string[]>([]);
-const isGeneratingPreview = ref(false);
-
 // 运行时卡牌状态管理（不保存到文件）
-const cardStatusMap = ref<Map<string, {
-  version: string;
-  previewImage?: string;
-  isGenerating: boolean;
-  generationError?: string;
-  contentHash?: string;
-  modified?: boolean;
-  name?: string;
-  cardNumber?: string;
-}>>(new Map());
+const cardStatusMap = ref(new Map<string, PackageCardStatus>());
 
 // 用于触发依赖卡牌状态的计算属性/模板重新渲染的版本号
 const statusVersion = ref(0);
@@ -1420,25 +1424,6 @@ const packageData = computed({
   get: () => props.package,
   set: (value) => emit('update:package', value)
 });
-
-// 中止预览生成队列
-let previewGeneration = 0;
-const abortPreviewGeneration = () => {
-  previewGeneration++;
-  previewGenerationQueue.value = [];
-  isGeneratingPreview.value = false;
-
-  // 清除所有正在生成状态
-  for (const [filename, status] of cardStatusMap.value.entries()) {
-    if (status.isGenerating) {
-      cardStatusMap.value.set(filename, {
-        ...status,
-        isGenerating: false,
-        generationError: undefined
-      });
-    }
-  }
-};
 
 // 表单验证规则
 const editRules = computed((): FormRules => ({
@@ -1781,11 +1766,10 @@ const handleAddCards = async (items: CardSelection[]) => {
 // 获取单个卡牌信息
 const getCardInfo = async (filePath: string): Promise<ContentPackageCard> => {
   try {
-    const versionInfo = await checkCardVersion(filePath);
-
+    const parsed = await readPackageCard(filePath);
     return {
       filename: filePath,
-      version: versionInfo.version
+      version: parsed.version || '1.0'
     };
   } catch (error) {
     return {
@@ -2433,103 +2417,44 @@ const startBatchUpload = async () => {
   }
 };
 
-// 检查单张卡牌的版本
-const checkCardVersion = async (filename: string): Promise<{
-  version: string;
-  isV2: boolean;
-  contentHash?: string;
-  name?: string;
-  cardNumber?: string;
-  error?: string;
-}> => {
-  try {
-    // 直接读取文件内容来检查版本
-    const cardData = await WorkspaceService.getFileContent(filename);
-    const parsed = JSON.parse(cardData);
-    const version = parsed.version || '1.0';
-    const isV2 = version === '2.0';
-    const contentHash = parsed.content_hash;
-    const name = parsed.name || '';
-    const cardNumber = packageData.value.cards?.find(c => c.filename === filename)?.layout?.card_number
-      ?? parsed.card_number ?? parsed.card_sequence ?? '';
-
-    return {
-      version,
-      isV2,
-      error: undefined,
-      contentHash,
-      name,
-      cardNumber
-    };
-  } catch (error) {
-    return {
-      version: '1.0',
-      isV2: false,
-      error: `读取文件失败: ${error instanceof Error ? error.message : String(error)}`,
-      contentHash: undefined,
-      name: undefined,
-      cardNumber: undefined
-    };
-  }
+const readPackageCard = async (filename: string): Promise<PackageCardSource> => {
+  const content = await WorkspaceService.getFileContent(filename);
+  return JSON.parse(content);
 };
 
-// 刷新卡牌版本信息
-const refreshCardVersions = async () => {
-  const generation = previewGeneration;
-  if (!packageData.value?.cards || packageData.value.cards.length === 0) {
-    return;
+const previewQueue = createPackagePreviewQueue({
+  statuses: cardStatusMap.value,
+  read: readPackageCard,
+  generate: CardService.generateCard,
+  versionError: () => t('contentPackage.cards.status.versionCheckFailed'),
+  renderError: () => t('contentPackage.cards.status.generating')
+});
+const abortPreviewGeneration = previewQueue.abort;
+
+const previewTargets = new WeakMap<Element, string>();
+const previewObserver = typeof IntersectionObserver === 'undefined' ? undefined : new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    const filename = previewTargets.get(entry.target);
+    if (!filename) continue;
+    if (entry.isIntersecting) previewQueue.visible.add(filename);
+    else previewQueue.visible.delete(filename);
   }
+  void previewQueue.process();
+}, { rootMargin: '160px' });
 
-  const cards = packageData.value.cards;
-  const v2Cards: ContentPackageCard[] = [];
-
-  // 首先检查所有卡牌的版本
-  for (const card of cards) {
-    try {
-      // 使用 checkCardVersion 函数来检查版本
-      const versionInfo = await checkCardVersion(card.filename);
-      if (generation !== previewGeneration) return;
-      const previous = cardStatusMap.value.get(card.filename);
-      const preview = previous?.contentHash && previous.contentHash === versionInfo.contentHash
-        ? previous.previewImage : undefined;
-
-      const uploadedHash = (card as any).uploaded_hash;
-      // 规则：有 content_hash 时，若 uploaded_hash 缺失或不同，则视为已修改
-      const modified = !!card.layout_image_dirty || !!(versionInfo.contentHash && (!uploadedHash || versionInfo.contentHash !== uploadedHash));
-
-      cardStatusMap.value.set(card.filename, {
-        version: versionInfo.version,
-        isGenerating: false,
-        generationError: versionInfo.error,
-        previewImage: preview,
-        contentHash: versionInfo.contentHash,
-        modified,
-        cardNumber: versionInfo.cardNumber,
-        name: versionInfo.name
-      });
-
-      // 收集v2.0的卡牌用于预览生成
-      if (versionInfo.version === '2.0' && !preview) {
-        v2Cards.push(card);
-      }
-    } catch (error) {
-      if (generation !== previewGeneration) return;
-      cardStatusMap.value.set(card.filename, {
-        version: '1.0',
-        isGenerating: false,
-        generationError: t('contentPackage.cards.status.versionCheckFailed'),
-        previewImage: undefined,
-        contentHash: undefined,
-        modified: false,
-        cardNumber: undefined,
-        name: undefined
-      });
+const vPreviewVisible: ObjectDirective<HTMLElement, string> = {
+  mounted(element, { value }) {
+    previewTargets.set(element, value);
+    if (previewObserver) previewObserver.observe(element);
+    else {
+      previewQueue.visible.add(value);
+      void previewQueue.process();
     }
-  }
-
-  // 为所有v2.0的卡牌启动预览生成
-  if (activeTab.value === 'cards' && v2Cards.length > 0) {
-    startPreviewGeneration(v2Cards);
+  },
+  beforeUnmount(element, { value }) {
+    previewObserver?.unobserve(element);
+    previewTargets.delete(element);
+    previewQueue.visible.delete(value);
   }
 };
 
@@ -2674,83 +2599,6 @@ const handleDrop = (targetEncounter: EncounterSet, event: DragEvent) => {
 const handleDragEnd = () => {
   draggedEncounter.value = null;
   dragOverEncounter.value = null;
-};
-
-const startPreviewGeneration = async (cards: ContentPackageCard[]) => {
-  const validCards = cards.filter(card => {
-    const status = getCardStatus(card.filename);
-    return status.version === '2.0';
-  });
-
-  if (validCards.length === 0) return;
-
-  // 按 sortedCards 的顺序添加到队列
-  const order = (sortedCards.value || []).map((c: any) => c.filename);
-  const ordered = order.filter((fn: string) => validCards.some(c => c.filename === fn));
-  previewGenerationQueue.value.push(...ordered);
-
-  // 如果当前没有正在生成的，开始生成
-  if (!isGeneratingPreview.value) {
-    processPreviewQueue();
-  }
-};
-
-// 处理预览生成队列
-const processPreviewQueue = async () => {
-  const generation = previewGeneration;
-  if (previewGenerationQueue.value.length === 0) {
-    isGeneratingPreview.value = false;
-    return;
-  }
-
-  isGeneratingPreview.value = true;
-
-  while (generation === previewGeneration && previewGenerationQueue.value.length > 0) {
-    const filename = previewGenerationQueue.value.shift()!;
-
-    try {
-      // 标记为正在生成
-      cardStatusMap.value.set(filename, {
-        ...getCardStatus(filename),
-        isGenerating: true,
-        generationError: undefined
-      });
-
-      // 读取卡牌数据
-      const cardData = await WorkspaceService.getFileContent(filename);
-      if (generation !== previewGeneration) return;
-      const parsedCard = JSON.parse(cardData);
-
-      // 生成预览图
-      const result = await CardService.generateCard(parsedCard, false, {
-        package_path: props.package.path, card_filename: filename
-      });
-      if (generation !== previewGeneration) return;
-
-      // 更新预览图
-      cardStatusMap.value.set(filename, {
-        ...getCardStatus(filename),
-        previewImage: result.image,
-        isGenerating: false,
-        generationError: undefined
-      });
-
-      // 预览图生成成功
-    } catch (error) {
-      if (generation !== previewGeneration) return;
-      // 预览图生成失败
-      cardStatusMap.value.set(filename, {
-        ...getCardStatus(filename),
-        isGenerating: false,
-        generationError: t('contentPackage.cards.status.generating')
-      });
-    }
-
-    // 短暂延迟避免过于频繁的请求
-    await new Promise(resolve => setTimeout(resolve, 500));
-  }
-
-  if (generation === previewGeneration) isGeneratingPreview.value = false;
 };
 
 // TTS导出方法
@@ -3189,16 +3037,11 @@ const exportToPnp = async () => {
 
 // 打开PNP文件位置
 const openPnpFileLocation = () => {
-  if (pnpExportResult.value?.output_path) {
-    // 提取目录路径
-    const dirPath = pnpExportResult.value.output_path.substring(0, pnpExportResult.value.output_path.lastIndexOf('/'));
-    if (dirPath) {
-      TtsExportService.openDirectory(dirPath).catch(error => {
-        console.error('打开目录失败:', error);
-        message.error('无法打开文件夹');
-      });
-    }
-  }
+  if (!pnpOutputDirectory.value) return;
+  TtsExportService.openDirectory(pnpOutputDirectory.value).catch(error => {
+    console.error('打开目录失败:', error);
+    message.error('无法打开文件夹');
+  });
 };
 
 // 遭遇组上传相关方法
@@ -3373,12 +3216,22 @@ const startBatchEncounterUpload = async () => {
   }
 };
 
-// 导出页只使用包元数据。不要在后台为它读取和渲染整包预览。
-watch(() => packageData.value?.path, () => cardStatusMap.value.clear());
-watch([activeTab, () => packageData.value?.path, () => packageData.value?.cards], ([tab]) => {
-  abortPreviewGeneration();
-  if (tab === 'cards' || tab === 'export-physical') void refreshCardVersions();
+// 弹窗开关只暂停队列，关闭后从原进度继续。
+watch([showUploadPage, showAddCardDialog, showPackageStandardModal, showEditMetaDialog], dialogs => {
+  void previewQueue.setPaused(dialogs.some(Boolean));
+}, { immediate: true });
 
+// 仅卡牌页和实体印刷页需要读取整包版本信息。
+watch(() => packageData.value?.path, () => cardStatusMap.value.clear());
+watch([
+  activeTab, () => packageData.value?.path, () => packageData.value?.cards,
+  () => packageData.value?.meta
+], ([tab]) => {
+  if (tab === 'cards' || tab === 'export-physical') {
+    void previewQueue.refresh(packageData.value, tab === 'cards');
+  } else {
+    abortPreviewGeneration();
+  }
 }, { immediate: true, deep: true });
 
 watch([activeTab, () => packageData.value?.path], ([tab]) => {
@@ -3388,7 +3241,11 @@ watch([activeTab, () => packageData.value?.path], ([tab]) => {
   if (!saved.length) void refreshEncounterGroups();
 }, { immediate: true });
 
-onUnmounted(abortPreviewGeneration);
+onBeforeUnmount(() => {
+  abortPreviewGeneration();
+  previewObserver?.disconnect();
+  previewQueue.visible.clear();
+});
 
 </script>
 

@@ -1,14 +1,17 @@
+import hashlib
 import json
 import mimetypes
 import os
 import platform
 import queue
+import re
 import sys
 import threading
 import time
 import traceback
 from typing import Optional
 from functools import wraps
+from urllib.parse import unquote
 
 from PIL import Image
 from flask import Flask, jsonify, request, send_from_directory, Response
@@ -20,10 +23,11 @@ from bin.watermark import Watermark, export_size
 from bin.card_templates import TemplateStore, TemplateError
 from bin.gitHub_image import GitHubImageHost
 from bin.logger import logger_manager
-from bin.workspace_manager import WorkspaceManager, ScanProgressTracker
+from bin.workspace_manager import WorkspaceManager, ScanProgressTracker, WorkspaceFileConflict
 from bin.tts_script_generator import TtsScriptGenerator
 from bin.image_uploader import create_uploader
 from bin import standard_export
+from bin.preview_cache import preview_cache
 from ResourceManager import get_resource_path, load_filename_mapping
 
 mimetypes.init()
@@ -158,12 +162,70 @@ def _handle_directory_selection(selected_directory: Optional[str]):
 def check_workspace():
     """检查工作空间是否已初始化"""
     if current_workspace is None:
-        logger_manager.warning("尝试访问未初始化的工作空间")
-        return jsonify(create_response(
-            code=3001,
-            msg="请先选择或打开工作目录"
-        )), 400
+        return missing_workspace_response()
     return None
+
+
+def missing_workspace_response():
+    logger_manager.warning("尝试访问未初始化的工作空间")
+    return jsonify(create_response(
+        code=3001,
+        msg="请先选择或打开工作目录"
+    )), 400
+
+
+def bind_editor_workspace(*, allow_no_workspace=False):
+    """Validate the page's expected project and return the path for this request."""
+    workspace, error = bind_editor_workspace_manager(allow_no_workspace=allow_no_workspace)
+    if error:
+        return None, error
+    return workspace.workspace_path if workspace is not None else '', None
+
+
+def bind_editor_workspace_manager(*, allow_no_workspace=False):
+    """Return the same workspace instance that matched the request headers."""
+    if request.headers.get('Sec-Fetch-Site') == 'cross-site' or request.headers.get('X-Card-Editor') != '1':
+        return None, (jsonify(create_response(code=6002, msg='请从制卡器发起请求')), 403)
+
+    workspace = current_workspace
+    path = workspace.workspace_path if workspace is not None else ''
+    encoded_path = request.headers.get('X-Workspace-Path')
+    if encoded_path is not None and re.fullmatch(r"(?:[A-Za-z0-9_.!~*'()-]|%[0-9a-fA-F]{2})*", encoded_path):
+        try:
+            expected = unquote(encoded_path, errors='strict')
+        except UnicodeDecodeError:
+            expected = None
+        if not path and allow_no_workspace and expected == '':
+            return workspace, None
+        if path and expected and os.path.isabs(expected):
+            if os.path.normcase(os.path.normpath(expected)) == os.path.normcase(path):
+                return workspace, None
+
+    response = jsonify(create_response(code=6002, msg='工作区已切换，请重新打开工作区后重试',
+                                       data={'reason': 'workspace_changed'}))
+    response.cache_control.no_store = True
+    return None, (response, 409)
+
+
+def is_bound_file_request():
+    return 'X-Card-Editor' in request.headers or 'X-Workspace-Path' in request.headers
+
+
+def file_request_workspace():
+    if is_bound_file_request():
+        return bind_editor_workspace_manager()
+    # Other clients still use the unbound file API against the active workspace.
+    workspace = current_workspace
+    return (workspace, None) if workspace is not None else (None, missing_workspace_response())
+
+
+def file_request_success(workspace, msg, data=None):
+    if not is_bound_file_request():
+        return jsonify(create_response(msg=msg, data=data))
+    data = {**(data or {}), 'workspace_path': workspace.workspace_path}
+    response = jsonify(create_response(msg=msg, data=data))
+    response.cache_control.no_store = True
+    return response
 
 
 def build_steam_host_config(config: dict) -> dict:
@@ -744,11 +806,11 @@ def create_directory():
 @app.route('/api/card-templates/<key>', methods=['GET', 'PUT', 'DELETE'])
 @handle_api_error
 def card_templates(key=None):
-    error = check_workspace()
+    workspace, error = file_request_workspace()
     if error:
         return error
     try:
-        store = TemplateStore(current_workspace.workspace_path)
+        store = TemplateStore(workspace.workspace_path)
         if request.method == 'GET':
             result = store.read(key) if key else store.catalog()
         elif request.method == 'DELETE':
@@ -758,7 +820,7 @@ def card_templates(key=None):
             if not isinstance(data, dict):
                 raise TemplateError('模板数据无效')
             result = store.save(data, key)
-        return jsonify(create_response(data=result))
+        return file_request_success(workspace, "操作成功", result)
     except TemplateError as exc:
         return jsonify(create_response(code=3020, msg=str(exc))), 400
 
@@ -767,7 +829,7 @@ def card_templates(key=None):
 @handle_api_error
 def create_file():
     """创建文件"""
-    error_response = check_workspace()
+    workspace, error_response = file_request_workspace()
     if error_response:
         return error_response
 
@@ -787,19 +849,19 @@ def create_file():
     if not isinstance(file_name, str) or not file_name.strip() or any(ch in file_name for ch in ('/', '\\', '\0')):
         return jsonify(create_response(code=3006, msg="文件名称无效")), 400
     if file_name.lower().endswith('.card'):
-        path = current_workspace._get_absolute_path(os.path.join(parent_path or '', file_name))
+        path = workspace._get_absolute_path(os.path.join(parent_path or '', file_name))
         if os.path.exists(path):
             return jsonify(create_response(code=3007, msg="同名卡牌已存在，请使用其他名称")), 400
-    success = current_workspace.create_file(file_name, content, parent_path)
+    success = workspace.create_file(file_name, content, parent_path)
 
     if not success and file_name.rstrip().lower().endswith('.pack'):
-        path = current_workspace._get_absolute_path(os.path.join(parent_path or '', file_name))
+        path = workspace._get_absolute_path(os.path.join(parent_path or '', file_name))
         if os.path.lexists(path):
             return jsonify(create_response(code=3021, msg="同名内容包已存在，请使用其他名称")), 400
 
     if success:
         logger_manager.info(f"文件创建成功: {file_name}")
-        return jsonify(create_response(msg="文件创建成功"))
+        return file_request_success(workspace, "文件创建成功")
     else:
         logger_manager.error(f"文件创建失败: {file_name}")
         return jsonify(create_response(
@@ -828,11 +890,12 @@ def rename_item():
 
     logger_manager.info(f"重命名: {old_path} -> {new_name}")
 
-    success = current_workspace.rename_item(old_path, new_name)
+    changes = []
+    success = current_workspace.rename_item(old_path, new_name, changes=changes)
 
     if success:
         logger_manager.info(f"重命名成功: {old_path} -> {new_name}")
-        return jsonify(create_response(msg="重命名成功"))
+        return jsonify(create_response(msg="重命名成功", data={"changes": changes}))
     else:
         logger_manager.warning(f"重命名失败: {old_path} -> {new_name}")
         return jsonify(create_response(
@@ -877,7 +940,7 @@ def delete_item():
 @handle_api_error
 def get_file_content():
     """获取文件内容"""
-    error_response = check_workspace()
+    workspace, error_response = file_request_workspace()
     if error_response:
         return error_response
 
@@ -890,13 +953,11 @@ def get_file_content():
 
     logger_manager.debug(f"获取文件内容: {file_path}")
 
-    content = current_workspace.get_file_content(file_path)
+    result = workspace.get_file_content(file_path, with_sha256=True)
 
-    if content is not None:
-        return jsonify(create_response(
-            msg="获取文件内容成功",
-            data={"content": content}
-        ))
+    if result is not None:
+        content, digest = result
+        return file_request_success(workspace, "获取文件内容成功", {"content": content, "sha256": digest})
     else:
         logger_manager.warning(f"文件不存在或无法读取: {file_path}")
         return jsonify(create_response(
@@ -909,7 +970,7 @@ def get_file_content():
 @handle_api_error
 def save_file_content():
     """保存文件内容"""
-    error_response = check_workspace()
+    workspace, error_response = file_request_workspace()
     if error_response:
         return error_response
 
@@ -925,11 +986,27 @@ def save_file_content():
 
     logger_manager.info(f"保存文件: {file_path}")
 
-    success = current_workspace.save_file_content(file_path, content)
+    require_existing = data.get('require_existing', False)
+    if not isinstance(require_existing, bool):
+        return jsonify(create_response(code=3018, msg="require_existing 必须为布尔值")), 400
+    if not isinstance(content, str):
+        return jsonify(create_response(code=3018, msg="文件内容必须为字符串")), 400
+    expected = data.get('expected_sha256')
+    if 'expected_sha256' in data:
+        if not isinstance(expected, str) or not re.fullmatch(r'[0-9a-fA-F]{64}', expected):
+            return jsonify(create_response(code=3018, msg="文件摘要格式无效")), 400
+        expected = expected.lower()
+    try:
+        success = workspace.save_file_content(
+            file_path, content, require_existing=require_existing, expected_sha256=expected
+        )
+    except WorkspaceFileConflict:
+        return jsonify(create_response(code=3022, msg="文件已被修改或移除，请核对后重试")), 409
 
     if success:
         logger_manager.info(f"文件保存成功: {file_path}")
-        return jsonify(create_response(msg="保存文件成功"))
+        digest = hashlib.sha256(content.encode('utf-8')).hexdigest()
+        return file_request_success(workspace, "保存文件成功", {"sha256": digest})
     else:
         logger_manager.error(f"文件保存失败: {file_path}")
         return jsonify(create_response(
@@ -1006,24 +1083,30 @@ def get_file_info():
 @app.route('/api/ai/detect', methods=['POST'])
 @app.route('/api/ai/test', methods=['POST'])
 @app.route('/api/ai/translate', methods=['POST'])
+@app.route('/api/ai/validate', methods=['POST'])
 def workspace_ai():
-    from bin.workspace_ai import WorkspaceAI
-    workspace = current_workspace
-    if not workspace:
-        return jsonify(create_response(code=3001, msg='请先打开工作区'))
-    if request.headers.get('Sec-Fetch-Site') == 'cross-site' or request.headers.get('X-Card-Editor') != '1':
-        return jsonify(create_response(code=6002, msg='请从制卡器发起请求')), 403
+    from bin.workspace_ai import TranslationError, WorkspaceAI
+    path, error_response = bind_editor_workspace()
+    if error_response is not None:
+        return error_response
     try:
-        client = WorkspaceAI(get_user_config_directory(), workspace.workspace_path)
-        if request.method == 'GET':
+        client = WorkspaceAI(get_user_config_directory(), path)
+        if request.method in ('GET', 'HEAD'):
             result = client.public()
         else:
             if not request.is_json or not 0 < (request.content_length or 0) <= 131072:
                 raise ValueError('请选择少量文字后重试')
             data = request.get_json(silent=True)
-            handler = {'settings':client.save, 'detect':client.detect, 'test':client.test, 'translate':client.translate}
+            handler = {'settings': client.save, 'detect': client.detect, 'test': client.test,
+                       'translate': client.translate, 'validate': client.validate}
             result = handler[request.path.split('/')[-1]](data)
-        response = jsonify(create_response(data=result))
+        response = jsonify(create_response(data={**result, 'workspace_path': path}))
+    except TranslationError as exc:
+        response = jsonify(create_response(code=6002, msg=str(exc), data={
+            'issues': exc.issues,
+            'partial': [{'index': index, 'translation': value} for index, value in exc.partial.items()],
+            'workspace_path': path,
+        }))
     except ValueError as exc:
         response = jsonify(create_response(code=6002, msg=str(exc)))
     except Exception:
@@ -1036,12 +1119,13 @@ def workspace_ai():
 @app.route('/api/localizer/import', methods=['POST'])
 @handle_api_error
 def import_card_face():
+    path, error_response = bind_editor_workspace()
+    if error_response is not None:
+        return error_response
+
     from pathlib import Path
     from localizer.import_service import import_face
     from localizer.recognition import catalog, MAX_FILE
-    error = check_workspace()
-    if error:
-        return error
     root = Path(get_user_config_directory())
     if (request.content_length or 0) > MAX_FILE + 65536:
         return jsonify(create_response(code=6002, msg='上传的图片超过 16 MB'))
@@ -1049,11 +1133,13 @@ def import_card_face():
     if upload is None:
         return jsonify(create_response(code=6002, msg='请选择一张完整的卡牌正面'))
     try:
-        records = catalog(root, current_workspace.workspace_path)
+        records = catalog(root, path)
         result = import_face(root, records, upload.stream.read(MAX_FILE + 1), request.form)
     except ValueError as exc:
         return jsonify(create_response(code=6002, msg=str(exc)))
-    return jsonify(create_response(data=result))
+    response = jsonify(create_response(data={**result, 'workspace_path': path}))
+    response.cache_control.no_store = True
+    return response
 
 
 @app.route('/api/localizer/core/<code>', methods=['GET'])
@@ -1074,19 +1160,27 @@ def novella_localizer(code=None):
     from pathlib import Path
     from flask import send_file
     from localizer.service import available, catalog, process
+    if code is None:
+        path, error_response = bind_editor_workspace()
+        if error_response is not None:
+            return error_response
+        root = Path(get_user_config_directory())
+        records = catalog(root, path)
+        cards = [{key: r.get(key) for key in ('code', 'name', 'real_name', 'type_code')}
+                 for r in records.values()]
+        from localizer.recognition import catalog as import_catalog
+        core = [dict(code=c, name=r.get('name'), real_name=r.get('real_name'))
+                for c, r in sorted(import_catalog(root, path).items())
+                if '12001' <= c <= '12015' and (root / 'build-images' / (c + '.webp')).is_file()]
+        response = jsonify(create_response(data=dict(cards=cards, core=core, ai=available(root / 'localizer'),
+                                                     workspace_path=path)))
+        response.cache_control.no_store = True
+        return response
     error = check_workspace()
     if error:
         return error
     root = Path(get_user_config_directory())
     records = catalog(root, current_workspace.workspace_path)
-    if not code:
-        cards = [{key: r.get(key) for key in ('code', 'name', 'real_name', 'type_code')}
-                 for r in records.values()]
-        from localizer.recognition import catalog as import_catalog
-        core = [dict(code=c, name=r.get('name'), real_name=r.get('real_name'))
-                for c, r in sorted(import_catalog(root, current_workspace.workspace_path).items())
-                if '12001' <= c <= '12015' and (root / 'build-images' / (c + '.webp')).is_file()]
-        return jsonify(create_response(data=dict(cards=cards, core=core, ai=available(root / 'localizer'))))
     if code not in records:
         return jsonify(create_response(code=404, msg='未找到该小说卡')), 404
     action = request.path.rsplit('/', 1)[-1]
@@ -1140,22 +1234,22 @@ def _preview_rgb(image):
     return image.convert('RGB')
 
 
-def _layout_manager(data):
+def _layout_manager(data, workspace=None):
     path = data.get('package_path')
     if not isinstance(path, str) or not path.endswith('.pack'):
         raise ValueError('需要有效的内容包路径')
-    manager = current_workspace.get_content_package(path)
+    manager = (workspace or current_workspace).get_content_package(path)
     if not manager:
         raise ValueError('内容包不存在或无法读取')
     return manager
 
 
-def _resolve_pack_card(data):
+def _resolve_pack_card(data, workspace=None):
     from bin.card_translations import localized_card
     language = data.get('card_language')
     if not data.get('package_path'):
         return localized_card(data['json_data'], language, force=True)
-    manager = _layout_manager(data)
+    manager = _layout_manager(data, workspace)
     filename = data.get('card_filename')
     if filename not in manager.entries:
         if data.get('json_data'):
@@ -1196,6 +1290,71 @@ def illustration_region():
     return jsonify(create_response(data=region))
 
 
+def _preview_face(workspace, json_data, *, thumbnail, compare):
+    import base64
+    import io
+
+    card = workspace.generate_card_image(json_data, for_preview=not thumbnail)
+    if card is None or card.image is None:
+        return None, False
+    card_image = card.image
+    if compare:
+        try:
+            logger_manager.debug("勘误模式: 生成对比图")
+            original_image = workspace.get_card_base64(json_data)
+            # 如果picture_path为str则读取PIL图片并复制到内存
+            if isinstance(original_image, str):
+                with Image.open(original_image) as img:
+                    original_image = img.copy()
+
+            # 处理图片旋转
+            if card_image.width > card_image.height and original_image.width < original_image.height:
+                original_image = original_image.rotate(90, expand=True)
+
+            # 缩放到图片大小
+            original_image = original_image.resize((card_image.width, card_image.height))
+
+            # 判断是否为横向图片
+            if card_image.width > card_image.height:
+                # 横向图片：上下拼接（原图在上，生成图在下）
+                card_errata = Image.new('RGB', (card_image.width, card_image.height * 2), (255, 255, 255))
+                card_errata.paste(original_image, (0, 0))
+                card_errata.paste(card_image, (0, card_image.height))
+            else:
+                # 纵向图片：左右拼接（原图在左，生成图在右）
+                card_errata = Image.new('RGB', (card_image.width * 2, card_image.height), (255, 255, 255))
+                card_errata.paste(original_image, (0, 0))
+                card_errata.paste(card_image, (card_image.width, 0))
+
+            card_image = card_errata
+        except Exception as e:
+            logger_manager.warning(f"勘误模式生成对比图失败: {str(e)}")
+
+    img_buffer = io.BytesIO()
+    card_image = _preview_rgb(card_image)
+    if thumbnail:
+        card_image.thumbnail((320, 360))
+    card_image.save(img_buffer, format='JPEG', quality=85 if thumbnail else 95)
+    img_str = base64.b64encode(img_buffer.getvalue()).decode()
+    result = {
+        "image": f"data:image/jpeg;base64,{img_str}",
+        "box_position": card.get_upgrade_card_box_position()
+    }
+    if thumbnail:
+        return result, False
+
+    from bin.text_layout_override import extract_text_layout
+    from bin.vector_preview import build_vector_preview
+    result["text_layout"] = extract_text_layout(card, json_data)
+    vector = build_vector_preview(workspace, card, json_data)
+    if vector is not None:
+        result["vector_preview"] = vector
+    elif card.get_text_layer_metadata() or getattr(card, 'vector_svg_icons', None):
+        # 底图生成失败时保留本次 JPEG，下一次重新尝试完整预览。
+        return result, False
+    return result, True
+
+
 @app.route('/api/generate-card', methods=['POST'])
 @handle_api_error
 def generate_card():
@@ -1211,130 +1370,51 @@ def generate_card():
             msg="请提供卡牌JSON数据"
         )), 400
 
-    json_data = _resolve_pack_card(data)
+    workspace = current_workspace
+    json_data = _resolve_pack_card(data, workspace)
     card_name = json_data.get('name', 'Unknown')
     logger_manager.info(f"生成卡图: {card_name}")
-
-    # 处理引用卡牌
-    json_data = current_workspace.resolve_reference_card(json_data, allow_reference=True)
-
-    # 检查版本号判断是否为双面卡牌
-    version = json_data.get('version', '')
-
-    card = None
-    back_card = None
-    card_image = None
-    back_image = None
-
+    json_data = workspace.resolve_reference_card(json_data, allow_reference=True)
     thumbnail = data.get('thumbnail') is True
-    if version == "2.0" and not thumbnail:
-        logger_manager.debug("生成双面卡牌")
-        # 双面卡牌处理
-        double_sided_result = current_workspace.generate_double_sided_card_image(json_data)
-        if double_sided_result is None:
-            logger_manager.error(f"生成双面卡图失败: {card_name}")
-            return jsonify(create_response(
-                code=4002,
-                msg="生成双面卡图失败"
-            )), 500
+    double_sided = json_data.get('version') == '2.0' and not thumbnail
+    app_mode = os.environ.get('APP_MODE', 'normal')
+    compare = app_mode == 'check' and not double_sided
 
-        front_card = double_sided_result['front']
-        back_card = double_sided_result['back']
+    def render(face, side):
+        def draw():
+            return _preview_face(workspace, face, thumbnail=thumbnail, compare=compare)
 
-        card_image = front_card.image if front_card else None
-        back_image = back_card.image if back_card else None
-        card = front_card
-    else:
-        logger_manager.debug("生成单面卡牌")
-        # 单面卡牌处理
-        card = current_workspace.generate_card_image(json_data)
-        card_image = card.image if card else None
+        if thumbnail or app_mode != 'normal':
+            return draw()[0]
+        context = (side, data.get('package_path'), data.get('card_filename'),
+                   data.get('card_language'), json_data.get('type'))
+        return preview_cache.render(workspace, face, context, draw)
 
-        # 判断是否为勘误模式
-        if os.environ.get('APP_MODE', 'normal') == 'check':
-            try:
-                logger_manager.debug("勘误模式: 生成对比图")
-                original_image = current_workspace.get_card_base64(json_data)
-                # 如果picture_path为str则读取PIL图片并复制到内存
-                if isinstance(original_image, str):
-                    with Image.open(original_image) as img:
-                        original_image = img.copy()
-
-                # 处理图片旋转
-                if card_image.width > card_image.height and original_image.width < original_image.height:
-                    original_image = original_image.rotate(90, expand=True)
-
-                # 缩放到图片大小
-                original_image = original_image.resize((card_image.width, card_image.height))
-
-                # 判断是否为横向图片
-                if card_image.width > card_image.height:
-                    # 横向图片：上下拼接（原图在上，生成图在下）
-                    card_errata = Image.new('RGB', (card_image.width, card_image.height * 2), (255, 255, 255))
-                    card_errata.paste(original_image, (0, 0))
-                    card_errata.paste(card_image, (0, card_image.height))
-                else:
-                    # 纵向图片：左右拼接（原图在左，生成图在右）
-                    card_errata = Image.new('RGB', (card_image.width * 2, card_image.height), (255, 255, 255))
-                    card_errata.paste(original_image, (0, 0))
-                    card_errata.paste(card_image, (card_image.width, 0))
-
-                card_image = card_errata
-            except Exception as e:
-                logger_manager.warning(f"勘误模式生成对比图失败: {str(e)}")
-
-    if card_image is None:
+    response_data = render(json_data, 'front')
+    if response_data is None:
         logger_manager.error(f"生成卡图失败: {card_name}")
         return jsonify(create_response(
             code=4002,
-            msg="生成卡图失败"
+            msg="生成双面卡图失败" if double_sided else "生成卡图失败"
         )), 500
 
-    # 将图片转换为base64返回
-    import io
-    import base64
+    if double_sided:
+        try:
+            back = workspace._prepare_back_json_data(json_data)
+            back_result = render(back, 'back') if back else None
+            if not back_result and workspace._has_custom_back(json_data):
+                raise ValueError("缺少自定义背面卡图")
+        except Exception:
+            logger_manager.exception(f"生成背面卡图失败: {card_name}")
+            return jsonify(create_response(code=4002, msg="生成背面卡图失败，请重试")), 500
 
-    img_buffer = io.BytesIO()
-    card_image = _preview_rgb(card_image)
-    if thumbnail:
-        card_image.thumbnail((320, 360))
-    card_image.save(img_buffer, format='JPEG', quality=85 if thumbnail else 95)
-    img_str = base64.b64encode(img_buffer.getvalue()).decode()
-
-    # 构建响应数据
-    response_data = {
-        "image": f"data:image/jpeg;base64,{img_str}",
-        "box_position": card.get_upgrade_card_box_position() if card else []
-    }
-    if not thumbnail and card is not None:
-        from bin.text_layout_override import extract_text_layout
-        from bin.vector_preview import build_vector_preview
-        response_data["text_layout"] = extract_text_layout(card, json_data)
-        vp = build_vector_preview(current_workspace, card, json_data)
-        if vp is not None:
-            response_data["vector_preview"] = vp
-
-    # 如果有背面图片，也转换为base64并添加到响应中
-    if back_image is not None:
-        back_buffer = io.BytesIO()
-        back_image = _preview_rgb(back_image)
-        back_image.save(back_buffer, format='JPEG', quality=95)
-        back_str = base64.b64encode(back_buffer.getvalue()).decode()
-        response_data["back_image"] = f"data:image/jpeg;base64,{back_str}"
-        if not thumbnail and back_card is not None:
-            from bin.text_layout_override import extract_text_layout
-            from bin.vector_preview import build_vector_preview
-            back_json = current_workspace._prepare_back_json_data(json_data) or (json_data.get("back") or {})
-            response_data["back_text_layout"] = extract_text_layout(back_card, back_json)
-            bvp = build_vector_preview(current_workspace, back_card, back_json)
-            if bvp is not None:
-                response_data["back_vector_preview"] = bvp
+        if back_result:
+            for key in ('image', 'text_layout', 'vector_preview'):
+                if key in back_result:
+                    response_data['back_' + key] = back_result[key]
 
     logger_manager.info(f"卡图生成成功: {card_name}")
-    return jsonify(create_response(
-        msg="生成卡图成功",
-        data=response_data
-    ))
+    return jsonify(create_response(msg="生成卡图成功", data=response_data))
 
 
 @app.route('/api/font-file/<path:filename>', methods=['GET'])
@@ -1501,21 +1581,50 @@ def save_config():
         )), 500
 
 
-@app.route('/api/glossary', methods=['GET', 'POST'])
+@app.route('/api/glossary', methods=['GET', 'POST', 'PUT'])
 @handle_api_error
 def glossary():
-    from bin.glossary_store import MAX_BYTES, GlossaryError, import_entries, read_overrides
+    from bin.glossary_store import (MAX_BYTES, GlossaryConflict, GlossaryError,
+                                    import_entries, read_overrides, replace_entries, snapshot)
 
-    config_dir = get_user_config_directory()
-    if request.method == 'GET':
-        return jsonify(create_response(data=read_overrides(config_dir)))
+    scope = request.args.get('scope')
+    read = request.method in ('GET', 'HEAD')
     if (request.content_length or 0) > MAX_BYTES:
         return jsonify(create_response(code=6002, msg='词汇文件不能超过 2 MiB')), 413
     try:
-        entries = import_entries(config_dir, request.get_json(silent=True))
+        legacy = scope is None and (read or request.method == 'POST')
+        if not legacy and (scope not in ('global', 'workspace') or request.method == 'POST'):
+            raise GlossaryError('请选择词库作用域和有效操作')
+        path, error_response = bind_editor_workspace(allow_no_workspace=scope != 'workspace')
+        if error_response is not None:
+            return error_response
+
+        config_dir = get_user_config_directory()
+        if legacy:
+            data = (read_overrides(config_dir) if read
+                    else import_entries(config_dir, request.get_json(silent=True)))
+        else:
+            workspace_id = None
+            if scope == 'workspace':
+                from bin.workspace_ai import WorkspaceAI
+                workspace_id = WorkspaceAI(config_dir, path).id
+            if read:
+                result = snapshot(config_dir, workspace_id)
+            else:
+                body = request.get_json(silent=True)
+                if not isinstance(body, dict) or set(body) != {'revision', 'entries'}:
+                    raise GlossaryError('请提供词库版本和词条')
+                result = replace_entries(config_dir, body['entries'], body['revision'], workspace_id)
+            data = {**result, 'workspace': path if scope == 'workspace' else '', 'workspace_path': path}
+        response = jsonify(create_response(data=data))
+        response.cache_control.no_store = True
+        return response
+    except GlossaryConflict as exc:
+        return jsonify(create_response(code=6002, msg=str(exc))), 409
     except GlossaryError as exc:
         return jsonify(create_response(code=6002, msg=str(exc))), 400
-    return jsonify(create_response(data=entries))
+    except (OSError, json.JSONDecodeError):
+        return jsonify(create_response(code=6002, msg='无法读取或保存词库，请检查文件及目录权限')), 500
 
 
 @app.route('/api/language-config', methods=['GET'])
@@ -1619,6 +1728,7 @@ def save_language_config():
                 # 重新加载字体与语言配置
                 fm._load_fonts()
                 fm._load_language_configs()
+                preview_cache.invalidate(current_workspace)
                 logger_manager.info("[LanguageConfig] 已刷新 FontManager 字体与语言配置")
         except Exception as e:
             logger_manager.error(f"[LanguageConfig] 刷新 FontManager 配置失败: {e}", exc_info=True)

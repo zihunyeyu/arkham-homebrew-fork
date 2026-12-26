@@ -6,6 +6,8 @@
         width="100%"
         :selected-file="selectedFile"
         :unsaved-file-paths="unsavedFilePaths"
+        :change-path="changePath"
+        :workspace-binding="workspaceBinding"
         ref="fileTreeRef"
         @toggle="toggleFileTree"
         @go-back="goBack"
@@ -17,6 +19,7 @@
 
     <ImagePreviewPanel
       v-if="previewVisible"
+      :active="active && previewVisible && !previewDialogOpen"
       :width="layout.rows ? '100%' : (layoutEditActive && formCollapsedInLayout ? '100%' : layout.size)"
       :style="layout.rows ? { height: (layoutEditActive && formCollapsedInLayout ? 'calc(100% - 54px)' : layout.size + 'px') } : undefined"
       :rows="layout.rows"
@@ -49,6 +52,7 @@
 
     <FormEditPanel
       ref="formEditPanelRef"
+      :workspace-binding="workspaceBinding"
       :show-file-tree="treeVisible"
       :preview-visible="previewVisible"
       :selected-file="selectedFile"
@@ -56,6 +60,7 @@
       :unsaved-files-count="unsavedFilePaths.length"
       :active="active && !confirmExit && !batchSaving && !showTemplateGallery && !importContext"
       :batch-saving="batchSaving"
+      :path-changing="pathChanging"
       @show-preview="showPreview"
       @toggle-file-tree="toggleFileTree"
       @create-card="createCard"
@@ -77,6 +82,7 @@
     <TemplateGallery
       v-model:show="showTemplateGallery"
       :creating="creatingTemplate"
+      :workspace-binding="workspaceBinding"
       :blank-name="templateBlankName"
       @create="handleTemplateCreate"
     />
@@ -89,6 +95,8 @@
           :width="'100%'"
           :selected-file="selectedFile"
           :unsaved-file-paths="unsavedFilePaths"
+          :change-path="changePath"
+          :workspace-binding="workspaceBinding"
           ref="mobileFileTreeRef"
           @toggle="closeMobileFileTree"
           @open-templates="openTemplates"
@@ -99,7 +107,7 @@
       </div>
     </n-modal>
 
-    <NovellaLocalizer v-if="importContext"
+    <NovellaLocalizer v-if="importContext" :workspace-binding="workspaceBinding"
       :parent-path="importContext.parent" :initial-name="importContext.filename"
       @close="importContext = null" @open-card="openImported" />
 
@@ -107,6 +115,7 @@
       <div class="mobile-modal-content image-modal" role="dialog" aria-modal="true"
         :aria-label="t('workspaceMain.imagePreview.title')">
         <ImagePreviewPanel
+          :active="active && previewDialogOpen"
           :width="'100%'"
           :current-image="currentImage"
           :image-key="typeof selectedFile?.path === 'string' ? selectedFile.path : null"
@@ -152,7 +161,10 @@ import ImagePreviewPanel from '@/components/ImagePreviewPanel.vue';
 import { previewLayout } from '@/utils/workspaceLayout';
 import ResizeSplitter from '@/components/ResizeSplitter.vue';
 import { WorkspaceService } from '@/api';
+import { assertWorkspaceBinding, currentWorkspaceBinding, isWorkspaceChangedError } from '@/api/workspace-request';
 import { readPosition, remember } from '@/utils/workspaceSession';
+import { conflictsWithDrafts, remapDrafts, remapPath } from '@/utils/workspaceDrafts';
+import type { CardDraft, PathChange } from '@/utils/workspaceDrafts';
 
 const NovellaLocalizer = defineAsyncComponent(() => import('@/components/NovellaLocalizer.vue'));
 
@@ -164,6 +176,9 @@ const props = defineProps<{
   pendingOpenCard?: string | null;
   active: boolean;
 }>();
+
+const workspaceBinding = currentWorkspaceBinding();
+const assertWorkspace = () => assertWorkspaceBinding(workspaceBinding);
 
 // Emits
 const emit = defineEmits<{
@@ -227,7 +242,7 @@ watch(
 );
 
 // 文件选择
-watch(selectedFile, (f) => {
+watch([selectedFile, () => selectedFile.value?.path], ([f]) => {
   const name = (f as any)?.label || (f as any)?.key || '';
   emit('update-current-file', String(name));
   const p = (f as any)?.path;
@@ -266,7 +281,7 @@ const mobileFileTreeRef = ref();
 const mobileImagePreviewRef = ref();
 
 // 多文件编辑暂存管理
-const unsavedFilesCache = ref<Map<string, any>>(new Map());
+const unsavedFilesCache = ref(new Map<string, CardDraft>());
 
 // 计算未保存文件路径列表（用于FileTreePanel显示"*"）
 const unsavedFilePaths = computed(() => {
@@ -277,8 +292,10 @@ const unsavedFilePaths = computed(() => {
 });
 const confirmExit = ref(false);
 const batchSaving = ref(false);
+const pathChanging = ref(false);
+const busy = computed(() => pathChanging.value || batchSaving.value || formEditPanelRef.value?.saving);
 const preventLostEdits = (event: BeforeUnloadEvent) => {
-  if (!unsavedFilePaths.value.length && !batchSaving.value && !formEditPanelRef.value?.saving) return;
+  if (!unsavedFilePaths.value.length && !busy.value) return;
   event.preventDefault();
   event.returnValue = true;
 };
@@ -317,7 +334,9 @@ const handleTemplateCreate = async (payload: { card: TemplateCard; name: string 
     const fileName = `${payload.name}.card`;
     const parentPath = templateParent.value;
     const content = JSON.stringify(payload.card, null, 2);
-    await WorkspaceService.createFile(fileName, content, parentPath);
+    assertWorkspace();
+    await WorkspaceService.createFile(fileName, content, parentPath, workspaceBinding);
+    assertWorkspace();
 
     const newPath = parentPath ? `${parentPath}/${fileName}` : fileName;
     const newNode = {
@@ -329,12 +348,14 @@ const handleTemplateCreate = async (payload: { card: TemplateCard; name: string 
     };
     fileTreeRef.value?.addCreatedCard(parentPath, newNode);
     await handleFileSelect([newPath], newNode);
+    assertWorkspace();
     closeMobileFileTree();
     showTemplateGallery.value = false;
     message.success(t('workspaceMain.fileTree.template.created'));
   } catch (error: any) {
     console.error('从模板创建卡牌失败:', error);
-    message.error(`${t('workspaceMain.fileTree.template.createFailed')}: ${error?.message ?? error}`);
+    if (isWorkspaceChangedError(error)) message.error(error.message);
+    else message.error(`${t('workspaceMain.fileTree.template.createFailed')}: ${error?.message ?? error}`);
   } finally {
     creatingTemplate.value = false;
   }
@@ -422,7 +443,7 @@ const toggleImagePreview = () => {
 defineExpose({ toggleFileTree, toggleImagePreview, requestExit: () => goBack() });
 
 const goBack = () => {
-  if (batchSaving.value || formEditPanelRef.value?.saving) return;
+  if (busy.value) return;
   if (unsavedFilePaths.value.length) confirmExit.value = true;
   else emit('go-back');
 };
@@ -460,12 +481,13 @@ const loadImageFromPath = async (imagePath: string): Promise<string | null> => {
 };
 
 const handleFileSelect = async (_keys: Array<string | number>, option?: TreeOption) => {
-  if (batchSaving.value || formEditPanelRef.value?.saving) {
-    message.info(t('workspaceMain.exit.saving'));
+  if (busy.value) {
+    message.info(t('workspaceMain.fileTree.messages.changePending'));
     return;
   }
   if (option?.path && selectedFile.value?.path === option.path && option.type === 'card' && !formEditPanelRef.value?.loadFailed) return;
-  selectedFile.value = option || null;
+  // 文件树节点会原地修改，编辑器持有独立的路径身份。
+  selectedFile.value = option ? { ...option } : null;
   currentImage.value = '';
   
   if (option && isImageFile(option)) {
@@ -523,9 +545,8 @@ const syncLayoutOverridesFromEditor = (overrides: { front?: TextLayoutOverride[]
   currentLayoutOverrides.value = overrides || {};
 };
 
-const handleUpdateLayoutOverrides = (side: 'front' | 'back', overrides: TextLayoutOverride[]) => {
-  currentLayoutOverrides.value = { ...currentLayoutOverrides.value, [side]: overrides };
-  formEditPanelRef.value?.setLayoutOverrides?.(side, overrides);
+const handleUpdateLayoutOverrides = (side: 'front' | 'back', overrides: TextLayoutOverride[], group?: string) => {
+  formEditPanelRef.value?.setLayoutOverrides?.(side, overrides, group);
 };
 
 // 处理图片预览加载状态更新
@@ -557,8 +578,53 @@ const refreshFileTree = () => {
   }
 };
 
+// 从检查草稿到确认服务端变更，文件切换和单张、批量保存共用同一互斥状态。
+async function changePath(change: PathChange, operation: () => Promise<PathChange['changes'] | void>) {
+  if (busy.value || formEditPanelRef.value?.loadingCard) {
+    message.info(t('workspaceMain.fileTree.messages.changePending'));
+    return false;
+  }
+  if (conflictsWithDrafts(unsavedFilePaths.value, change)) {
+    message.warning(t('workspaceMain.fileTree.messages.saveBeforeChange'));
+    return false;
+  }
+  pathChanging.value = true;
+  try {
+    const changes = await operation();
+    const applied = { ...change, changes: changes || undefined };
+    unsavedFilesCache.value = remapDrafts(unsavedFilesCache.value, applied);
+    formEditPanelRef.value?.remapCardPaths(applied);
+
+    const file = selectedFile.value;
+    if (file && typeof file.path === 'string') {
+      const path = remapPath(file.path, change);
+      if (!path || (file.path === change.from && change.type !== file.type)) {
+        selectedFile.value = null;
+        currentImage.value = '';
+        previewDialogOpen.value = false;
+      } else if (path !== file.path) {
+        // 保留当前编辑器及输入状态，更新路径而不重新读取磁盘。
+        file.path = path;
+        file.label = path.split('/').pop();
+      }
+    }
+    try {
+      const last = localStorage.getItem(LAST_FILE_KEY);
+      if (last) {
+        const path = remapPath(last, change);
+        if (path?.endsWith('.card')) localStorage.setItem(LAST_FILE_KEY, path);
+        else localStorage.removeItem(LAST_FILE_KEY);
+      }
+    } catch { /* 可选记录 */ }
+    await nextTick();
+    return true;
+  } finally {
+    pathChanging.value = false;
+  }
+}
+
 // 暂存文件数据到缓存
-const saveToCache = (filePath: string, data: any) => {
+const saveToCache = (filePath: string, data: CardDraft) => {
   if (!filePath) return;
   // 深拷贝数据，避免引用问题
   unsavedFilesCache.value.set(filePath, JSON.parse(JSON.stringify(data)));
@@ -566,7 +632,7 @@ const saveToCache = (filePath: string, data: any) => {
 };
 
 // 从缓存加载文件数据
-const loadFromCache = (filePath: string): any | null => {
+const loadFromCache = (filePath: string): CardDraft | null => {
   if (!filePath) return null;
   const cachedData = unsavedFilesCache.value.get(filePath);
   if (cachedData) {
@@ -590,14 +656,20 @@ const clearCache = (filePath: string) => {
 // 保存所有未保存的文件
 const saveAllUnsaved = async () => {
   const panel = formEditPanelRef.value;
-  if (!panel || batchSaving.value || panel.saving) return false;
+  if (!panel || busy.value || panel.loadingCard) return false;
   batchSaving.value = true;
   try {
+    assertWorkspace();
     // 当前卡面可能比切换文件前的快照更新，优先保存编辑器中的实时内容。
     if (panel.hasUnsavedChanges && !await panel.saveCard()) return false;
     const paths = Array.from(unsavedFilesCache.value.keys());
-    if (paths.length) await panel.saveAllUnsaved(paths, unsavedFilesCache.value);
+    if (paths.length && await panel.saveAllUnsaved(paths, unsavedFilesCache.value) === false) return false;
+    assertWorkspace();
     return unsavedFilePaths.value.length === 0;
+  } catch (error) {
+    if (!isWorkspaceChangedError(error)) throw error;
+    message.error(error.message);
+    return false;
   } finally {
     batchSaving.value = false;
   }

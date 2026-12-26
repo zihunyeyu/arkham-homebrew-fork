@@ -23,7 +23,7 @@ import requests
 
 from bin.card2arkhamdb import Card2ArkhamDBConverter
 from bin.content_package_manager import ContentPackageManager
-from bin.incremental_export import DEFAULT_BACK_TYPES
+from bin.incremental_export import has_custom_back, inactive_custom_back
 
 SCHEMA_VERSION = "arkham-homebrew-push/v1"
 _RENDER_LOCK = threading.RLock()
@@ -124,15 +124,6 @@ def safe_slug(raw: str, fallback: str = "custom-pack") -> str:
     return fallback
 
 
-def has_custom_back(card_data: Dict[str, Any]) -> bool:
-    """Return True if the card defines a non-default back face."""
-    back = card_data.get("back")
-    if not isinstance(back, dict):
-        return False
-    back_type = str(back.get("type") or "").strip()
-    return bool(back_type and back_type not in DEFAULT_BACK_TYPES)
-
-
 def parse_arkham_number(value: Any, *, allow_dreaming: bool = False) -> Tuple[Optional[int], bool]:
     """Parse an Arkham Horror numeric value into (int | None, per_investigator).
 
@@ -200,17 +191,23 @@ def normalize_arkham_text(text: Any, card_name: str = "") -> str:
     return result
 
 
-def extract_real_name(raw_card: Dict[str, Any], fallback_name: str) -> str:
+def extract_real_name(raw_card: Dict[str, Any], fallback_name: str, side: str = "front") -> str:
     """Extract canonical English name if available, otherwise fall back to clean name."""
+    back = raw_card.get("back") if isinstance(raw_card.get("back"), dict) else {}
+    if raw_card.get("language") == "en":
+        original = back if side == "back" else raw_card
+        return clean_card_name(original.get("name")) or fallback_name
     translations = raw_card.get("translations")
     if isinstance(translations, dict):
         en = translations.get("en")
         if isinstance(en, dict):
-            front = en.get("front")
-            if isinstance(front, dict):
-                en_name = clean_card_name(front.get("name"))
-                if en_name:
-                    return en_name
+            fields = en.get(side)
+            name = clean_card_name(fields.get("name")) if isinstance(fields, dict) else ""
+            if not name and side == "back" and back.get("name") and back["name"] == raw_card.get("name"):
+                front = en.get("front")
+                if isinstance(front, dict):
+                    name = clean_card_name(front.get("name"))
+            return name or fallback_name
     return fallback_name
 
 
@@ -252,12 +249,13 @@ def _normalize_single_side_fields(
     out: Dict[str, Any],
     raw_side: Dict[str, Any],
     *,
-    is_linked_back: bool = False,
+    name_source: Dict[str, Any],
+    side: str = "front",
 ) -> Dict[str, Any]:
     """Ensure core fields, numeric conventions, and text tokens conform to ArkhamDB spec."""
     clean_name = clean_card_name(out.get("name") or raw_side.get("name") or "")
     out["name"] = clean_name
-    out["real_name"] = extract_real_name(raw_side, clean_name) if not is_linked_back else clean_name
+    out["real_name"] = extract_real_name(name_source, clean_name, side)
     out.setdefault("subname", str(raw_side.get("subtitle") or ""))
     out.setdefault("illustrator", str(raw_side.get("illustrator") or ""))
     out.setdefault("is_unique", bool(_UNIQUE_RE.search(str(raw_side.get("name") or ""))))
@@ -381,12 +379,16 @@ def normalize_standard_card_json(
     signature_to_investigator: Optional[Dict[str, str]] = None,
     use_build_code: bool = True,
     script_id_to_build_code: Optional[Dict[str, str]] = None,
+    name_source: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """Convert a raw .card dict into normalized ArkhamDB / arkham.build JSON object(s).
 
     Does not mutate raw_card. Always returns 1 dict (standard/default double-sided)
     or 2 dicts ([front, back] for non-default double-sided cards).
     """
+    if inactive_custom_back(raw_card):
+        raw_card = dict(raw_card)
+        raw_card.pop("back")
     working = deepcopy(raw_card)
     stable_code = resolve_stable_code(working, card_path=card_path, position=position, pack_code=pack_code)
     if use_build_code and not str(working.get("build_code") or "").strip():
@@ -406,18 +408,19 @@ def normalize_standard_card_json(
         )
         converted_list = converter.convert()
 
+    name_source = name_source or raw_card
     normalized: List[Dict[str, Any]] = []
     for idx, entry in enumerate(converted_list):
         if idx == 0:
             entry["code"] = entry.get("code") or stable_code
-            normalized.append(_normalize_single_side_fields(entry, raw_card, is_linked_back=False))
+            normalized.append(_normalize_single_side_fields(entry, raw_card, name_source=name_source))
         else:
             back_raw = raw_card.get("back") if isinstance(raw_card.get("back"), dict) else {}
             entry["code"] = f"{normalized[0]['code']}b"
             entry["hidden"] = True
             normalized[0]["double_sided"] = False
             normalized[0]["back_link"] = entry["code"]
-            normalized.append(_normalize_single_side_fields(entry, back_raw, is_linked_back=True))
+            normalized.append(_normalize_single_side_fields(entry, back_raw, name_source=name_source, side="back"))
 
     return normalized
 
@@ -487,8 +490,8 @@ def _load_package_context(
             e for e in (pack_data.get("cards") or [])
             if isinstance(e, dict) and e.get("filename")
         ]
-        entries_by_path = {e["filename"]: e for e in entries}
-        ordered_paths = [e["filename"] for e in entries]
+        entries_by_path = {e["filename"].replace("\\", "/"): e for e in entries}
+        ordered_paths = [e["filename"].replace("\\", "/") for e in entries]
         return {
             "manager": manager,
             "pack_data": pack_data,
@@ -506,6 +509,32 @@ def _load_package_context(
         "entries_by_path": {},
         "ordered_paths": list(card_paths or []),
     }
+
+
+def _selection_context(workspace_manager, package_path, paths, draft):
+    """编辑器可能仍选中另一个包，或正在编辑尚未保存的新卡。"""
+    if not package_path:
+        return _load_package_context(workspace_manager, card_paths=paths)
+    try:
+        ctx = _load_package_context(workspace_manager, package_path, paths)
+    except FileNotFoundError:
+        if draft is None:
+            raise
+        return _load_package_context(workspace_manager, card_paths=paths)
+    if draft is not None and paths[0] not in ctx["entries_by_path"]:
+        return _load_package_context(workspace_manager, card_paths=paths)
+    return ctx
+
+
+def _selection_card(workspace_manager, ctx, path, draft):
+    entry = ctx["entries_by_path"].get(path)
+    source = deepcopy(draft) if draft is not None else _read_workspace_card(workspace_manager, path)
+    if not source:
+        raise ValueError(f"无法读取卡牌数据: {path}")
+    # 包语言解析会移除 translations，英文原名仍须取自同一份原稿或草稿。
+    localized = ctx["manager"].resolve_card(entry["filename"], source) if entry else source
+    resolved = workspace_manager.resolve_reference_card(localized, allow_reference=True)
+    return resolved, resolved if source.get("type") == "引用卡牌" else source
 
 
 def find_related_cards(
@@ -605,25 +634,24 @@ def inspect_standard_selection(
     card_data: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Inspect a single card, multi-select batch, or content package before export/push."""
-    ctx = _load_package_context(workspace_manager, package_path=package_path, card_paths=card_paths)
+    paths = [str(p).replace("\\", "/") for p in (card_paths or []) if p]
+    if card_data is not None and not paths:
+        paths = [""]
+    draft = card_data if len(paths) == 1 else None
+    ctx = _selection_context(workspace_manager, package_path, paths, draft)
     pack_meta = ctx["pack"]
-    manager: Optional[ContentPackageManager] = ctx["manager"]
-
-    if package_path and not card_paths:
+    if package_path and not paths:
         paths = list(ctx["ordered_paths"])
-    else:
-        paths = [str(p).replace("\\", "/") for p in (card_paths or []) if p]
+        if not paths:
+            raise ValueError("内容包中没有可导出的卡牌")
 
     cards_summary: List[Dict[str, Any]] = []
+    primary_raw = None
     for i, rel in enumerate(paths, 1):
         try:
-            raw = (
-                deepcopy(card_data)
-                if (card_data is not None and len(paths) == 1 and i == 1)
-                else (manager._read_card_json(rel) if (manager and rel in ctx["entries_by_path"]) else _read_workspace_card(workspace_manager, rel))
-            )
-            if not raw:
-                continue
+            raw, _ = _selection_card(workspace_manager, ctx, rel, draft)
+            if len(paths) == 1:
+                primary_raw = raw
             code = resolve_stable_code(raw, card_path=rel, position=i, pack_code=pack_meta["code"])
             cards_summary.append({
                 "path": rel,
@@ -645,17 +673,10 @@ def inspect_standard_selection(
             })
 
     related_cards: List[Dict[str, str]] = []
-    if len(paths) == 1:
-        primary_raw = card_data
-        if primary_raw is None:
-            try:
-                primary_raw = _read_workspace_card(workspace_manager, paths[0])
-            except Exception:
-                primary_raw = None
-        if isinstance(primary_raw, dict):
-            related_cards = find_related_cards(
-                workspace_manager, paths[0], primary_raw, package_path=package_path
-            )
+    if primary_raw:
+        related_cards = find_related_cards(
+            workspace_manager, paths[0], primary_raw, package_path=package_path if ctx["manager"] else None
+        )
 
     return {
         "pack": pack_meta,
@@ -692,34 +713,20 @@ def render_standard_card(
     pack_code_override: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Render card image(s) and serialize standard ArkhamDB/arkham.build JSON for one card."""
-    ctx = _load_package_context(
-        workspace_manager,
-        package_path=package_path,
-        card_paths=[card_path] if card_path else None,
-    )
+    card_path = card_path.replace("\\", "/")
+    ctx = _selection_context(workspace_manager, package_path, [card_path], card_data)
     pack_meta = dict(ctx["pack"])
     if pack_code_override and str(pack_code_override).strip():
         pack_meta["code"] = safe_slug(str(pack_code_override).strip())
 
-    manager: Optional[ContentPackageManager] = ctx["manager"]
     card_meta = ctx["entries_by_path"].get(card_path) if card_path else None
-
-    if card_data is not None:
-        raw_card = deepcopy(card_data)
-    elif manager and card_path in ctx["entries_by_path"]:
-        raw_card = manager._read_card_json(card_path)
-    else:
-        raw_card = _read_workspace_card(workspace_manager, card_path)
-
-    if not raw_card:
-        raise ValueError(f"无法读取卡牌数据: {card_path}")
-
-    resolved = workspace_manager.resolve_reference_card(deepcopy(raw_card), allow_reference=True)
+    resolved, name_source = _selection_card(workspace_manager, ctx, card_path, card_data)
     is_ds = has_custom_back(resolved)
 
     with _RENDER_LOCK:
         cards_list = normalize_standard_card_json(
             raw_card=resolved,
+            name_source=name_source,
             workspace_manager=workspace_manager,
             pack_code=pack_meta["code"],
             card_path=card_path,
@@ -739,11 +746,13 @@ def render_standard_card(
 
     front_img = getattr(front_obj, "image", None)
     if front_img is None:
-        raise ValueError(f"卡图渲染失败: {card_path or raw_card.get('name', 'unknown')}")
+        raise ValueError(f"卡图渲染失败: {card_path or resolved.get('name', 'unknown')}")
+    back_img = getattr(back_obj, "image", None)
+    if is_ds and back_img is None:
+        raise ValueError(f"卡牌背面渲染失败: {card_path or resolved.get('name', 'unknown')}")
 
     front_url, ext = _encode_pil_to_data_url(front_img, image_format=image_format, quality=quality)
     images: Dict[str, str] = {"front": front_url}
-    back_img = getattr(back_obj, "image", None)
     if back_img is not None:
         back_url, _ = _encode_pil_to_data_url(back_img, image_format=image_format, quality=quality)
         images["back"] = back_url

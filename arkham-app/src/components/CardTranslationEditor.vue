@@ -7,7 +7,7 @@
       <n-button v-if="fillCount" type="primary" size="small" secondary @click="fillTraits">
         {{ tr('词库填入', 'Fill traits') }} ({{ fillCount }})
       </n-button>
-      <AiTranslate :source="source.language || sourceCode" :target="target" :fields="translationFields"
+      <AiTranslate :key="side" :source="source.language || sourceCode" :target="target" :fields="translationFields"
         @apply="updateFields({ ...values, ...$event })" />
       <span class="count">{{ done }} / {{ fields.length }}</span>
       <n-button v-if="done < fields.length" text type="primary" @click="nextEmpty">
@@ -58,7 +58,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   'update:target': [code: string];
-  'update:translations': [value?: CardTranslations];
+  'update:translations': [value?: CardTranslations, group?: string];
 }>();
 const tr = uiText;
 const source = computed(() => props.side === 'front' ? props.card : props.card.back || {});
@@ -136,14 +136,14 @@ function nextEmpty() {
 function edit(key: string, text: string) {
   const fields = { ...values.value, [key]: text };
   if (!text) delete fields[key];
-  updateFields(fields);
+  updateFields(fields, props.target + ':' + key);
 }
-function updateFields(fields: Record<string, string>) {
+function updateFields(fields: Record<string, string>, group?: string) {
   const language = { ...overlay.value, [props.side]: fields };
   if (!Object.keys(fields).length) delete language[props.side];
   const changes = { ...props.card.translations, [props.target]: language };
   if (!Object.keys(language).length) delete changes[props.target];
-  emit('update:translations', Object.keys(changes).length ? changes : undefined);
+  emit('update:translations', Object.keys(changes).length ? changes : undefined, group);
 }
 </script>
 

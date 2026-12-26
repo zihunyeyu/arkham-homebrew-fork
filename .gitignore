@@ -84,3 +84,4 @@ __pycache__/
 /bin/anofelis_localize_inplace.py
 /bin/anofelis_frames.py
 /AGENTS.md
+/static/

@@ -90,6 +90,9 @@ class HttpClient {
               errorMessage = '请求超时';
               break;
             case 409:
+              if ((data as BaseResponse)?.code === ErrorCode.FILE_VERSION_CONFLICT) {
+                throw new ApiError(ErrorCode.FILE_VERSION_CONFLICT, (data as BaseResponse).msg, data);
+              }
               errorCode = ErrorCode.SELECTING_IN_PROGRESS;
               errorMessage = '操作正在进行中';
               break;

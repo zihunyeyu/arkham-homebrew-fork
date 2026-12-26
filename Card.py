@@ -1,6 +1,7 @@
 import random
 import re
 import traceback
+from copy import copy
 from typing import Union, Optional
 
 from PIL import Image, ImageDraw, ImageFont, ImageChops
@@ -144,6 +145,18 @@ class Card:
                 self.rich_renderer.compact_punctuation = True
         self.last_render_list: list[RenderItem] = []
         self.vector_svg_icons: list[dict] = []
+
+    def copy_for_overlay(self):
+        """Copy the canvas and drawing targets while sharing the loaded fonts and images."""
+        layer = copy(self)
+        layer.image = self.image.copy()
+        layer.draw = ImageDraw.Draw(layer.image)
+        layer.rich_renderer = copy(self.rich_renderer)
+        layer.rich_renderer.image = layer.image
+        layer.rich_renderer.draw = layer.draw
+        layer.last_render_list = []
+        layer.vector_svg_icons = []
+        return layer
 
     def copy_circle_to_image(self, reference_image: Image, source_params, target_params):
         """
@@ -1104,9 +1117,8 @@ class Card:
             pass
             return
         if self.reward_card and cost == 3:
-            # The printed 3 has a distinct outline and baseline.
-            if not self.font_manager.silence:
-                self.paste_image(self.image_manager.get_image('asset-card-reward-cost-3'), (45, 27))
+            # The printed 3 belongs to the raster frame, outside the editable text layer.
+            self.paste_image(self.image_manager.get_image('asset-card-reward-cost-3'), (45, 27))
             return
         default_position = [(72, 58), (72, 58)] if self.reward_card else [(71, 53), (71, 55)]
         if 0 <= cost < 100:

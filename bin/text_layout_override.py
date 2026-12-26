@@ -677,6 +677,8 @@ def apply_layout_overrides(
     workspace_manager: Any,
     card: Any,
     json_data: Dict[str, Any],
+    *,
+    for_preview: bool = False,
 ) -> None:
     """Apply saved layout_overrides to a rendered Card in-place (image + last_render_list)."""
     overrides = (json_data or {}).get("layout_overrides")
@@ -705,7 +707,7 @@ def apply_layout_overrides(
 
     clean_json = deepcopy(json_data)
     clean_json.pop("layout_overrides", None)
-    base_card = workspace_manager.generate_card_image(clean_json, silence=True)
+    base_card = workspace_manager.generate_card_image(clean_json, silence=True, for_preview=for_preview)
     if base_card is None or base_card.image is None:
         return
 
@@ -715,3 +717,6 @@ def apply_layout_overrides(
         rebuilt = _redraw_render_list_on_image(base_card.image, render_list, workspace_manager.font_manager)
 
     card.image = rebuilt
+    if for_preview:
+        # The raster redraw copies the base. Keep it untouched for this preview only.
+        card._preview_base_image = getattr(base_card, "_preview_base_image", base_card.image)

@@ -2032,7 +2032,6 @@ class CardCreator:
 
     def create_card_bottom_map(self, card_json: dict, picture_path: Union[str, Image.Image, None] = None) -> Card:
         """制作底图"""
-        self.font_manager.silence = True
         card_json = card_json.copy()
         if card_json.get('type', '') == '支援卡':
             # 支援卡
@@ -2042,9 +2041,12 @@ class CardCreator:
         else:
             card_json['health'] = -999
             card_json['horror'] = -999
-        card_object = self.create_card(card_json, picture_path)
-        self.font_manager.silence = False
-        return card_object
+        previous_silence = self.font_manager.silence
+        self.font_manager.silence = True
+        try:
+            return self.create_card(card_json, picture_path)
+        finally:
+            self.font_manager.silence = previous_silence
 
     def _extract_thumbnail(self, image: Image.Image, card_type: str) -> Image.Image:
         """

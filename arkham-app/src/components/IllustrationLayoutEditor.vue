@@ -14,7 +14,8 @@
           :title="large ? tr('缩小画布','Reduce canvas') : tr('放大画布','Enlarge canvas')" @click="large=!large">
           <template #icon><n-icon :component="large ? ContractOutline : ExpandOutline" /></template>
         </n-button>
-        <n-button size="small" quaternary :disabled="!history.length" @click="undo">{{ tr('撤销','Undo') }}</n-button>
+        <n-button size="small" quaternary :disabled="cardHistory ? !cardHistory.canUndo.value : !history.length"
+            :title="historyLabel(locale, 'undo')" @click="undo">{{ tr('撤销','Undo') }}</n-button>
         <n-button size="small" secondary @click="reset">{{ tr('自动居中','Auto center') }}</n-button>
       </div>
       <svg ref="stage" class="stage" :class="{large}" :viewBox="viewBox" tabindex="0" :aria-label="tr('插画构图','Illustration position')"
@@ -106,7 +107,8 @@
 
 <script setup lang="ts">
 import { uiText } from '@/locales';
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, inject } from 'vue'
+import { cardHistoryKey, historyLabel } from '@/utils/cardHistory'
 import { useI18n } from 'vue-i18n'
 import { ContractOutline, ExpandOutline, ArrowUndoOutline, ArrowRedoOutline, SwapHorizontalOutline, SwapVerticalOutline } from '@vicons/ionicons5'
 import { httpClient } from '@/api/http-client'
@@ -125,7 +127,8 @@ const props = defineProps<{
   imageSrc:string; layout?:Partial<Layout>; cardType:string; specialType?:number; miniStyle?:string; seasonOneFrame?:string; artVersion?:string; isBack?:boolean; imageMode?:number; filter?:string
 }>()
 const emit = defineEmits<{'update:layout':[value:Layout]}>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const cardHistory = inject(cardHistoryKey, null)
 const tr = uiText;
 const emptyCrop = () => ({top:0,left:0,right:0,bottom:0})
 function normalize(raw?:Partial<Layout>): Layout {
@@ -142,11 +145,16 @@ const large = ref(false)
 const grid = ref(true), cropMode = ref(false), error = ref('')
 const regions = ref<Regions>()
 const history = ref<Layout[]>([])
+let gesture: {id:number;point:DOMPoint;before:Layout;start:Layout;edge?:Edge}|undefined
 const value = ref(normalize(props.layout))
-watch(() => props.layout, layout => { value.value = normalize(layout) }, {deep:true})
+watch(() => props.layout, layout => {
+  gesture = undefined
+  value.value = normalize(layout)
+}, {deep:true})
 watch([src, () => props.cardType, () => props.specialType, () => props.imageMode, () => props.miniStyle, () => props.seasonOneFrame, () => props.artVersion, () => props.isBack], async (_,__,onCleanup) => {
   let stale = false
   onCleanup(() => { stale = true })
+  gesture = undefined
   regions.value = undefined
   history.value = []
   cropMode.value = false
@@ -212,12 +220,13 @@ const maxPercent = computed(() => {
 })
 function commit(layout:Layout, before=value.value) {
   if (JSON.stringify(layout) === JSON.stringify(before)) return
-  history.value = [...history.value.slice(-29), before]
+  if (!cardHistory) history.value = [...history.value.slice(-29), before]
   value.value = layout
   emit('update:layout', layout)
 }
 function change(patch:Partial<Layout>) { commit({...view.value,...patch}) }
 function undo() {
+  if (cardHistory) return cardHistory.step('undo')
   const layout = history.value.pop()
   if (layout) { value.value=layout; emit('update:layout',layout) }
 }
@@ -272,7 +281,6 @@ const handles = computed(() => edges.map(key => {
 }))
 
 // 使用 SVG 坐标系，窗口变化、横竖卡及触摸屏共用同一套拖动计算。
-let gesture: {id:number;point:DOMPoint;before:Layout;start:Layout;edge?:Edge}|undefined
 function point(e:PointerEvent) {
   return new DOMPoint(e.clientX,e.clientY).matrixTransform(stage.value!.getScreenCTM()!.inverse())
 }

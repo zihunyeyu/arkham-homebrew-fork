@@ -233,14 +233,19 @@ def build_vector_preview(
                 "border_color": _rgb_hex(border_rgb),
             })
 
-        # Build clean text-free, SVG-icon-free base image
-        clean_json = deepcopy(json_data)
-        clean_json.pop("layout_overrides", None)
-        base_card = workspace_manager.generate_card_image(clean_json, silence=True, skip_svg_icons=True)
-        if base_card is None or base_card.image is None:
-            return None
+        # Layout overrides may already have prepared this clean layer.
+        base_img = getattr(card, "_preview_base_image", None)
+        if base_img is not None:
+            del card._preview_base_image
+        else:
+            clean_json = deepcopy(json_data)
+            clean_json.pop("layout_overrides", None)
+            base_card = workspace_manager.generate_card_image(clean_json, silence=True, skip_svg_icons=True)
+            if base_card is None or base_card.image is None:
+                return None
+            base_img = base_card.image
 
-        base_img = _composite_raster_fallbacks(base_card.image, raster_fallbacks, font_manager)
+        base_img = _composite_raster_fallbacks(base_img, raster_fallbacks, font_manager)
 
     # Convert base_img to JPEG data URL
     if base_img.mode in ("RGBA", "LA") or (base_img.mode == "P" and "transparency" in base_img.info):

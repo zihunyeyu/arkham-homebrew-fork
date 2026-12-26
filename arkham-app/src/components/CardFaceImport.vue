@@ -107,7 +107,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import ImportTranslation from './ImportTranslation.vue';
 import { CloudUploadOutline } from '@vicons/ionicons5';
 import { CardService } from '@/api';
-import { httpClient } from '@/api/http-client';
+import { currentWorkspaceBinding, requestWorkspace } from '@/api/workspace-request';
 import type { CardData } from '@/api/types';
 import { entries, loadGlossary } from '@/utils/useGlossary';
 
@@ -119,6 +119,9 @@ interface Imported {
 const props = defineProps<{ ai: boolean; busy: boolean; core: {code: string; name: string; real_name: string}[] }>();
 const emit = defineEmits<{ working: [value: boolean]; ready: [card?: Draft, filename?: string] }>();
 const tr = uiText;
+const binding = currentWorkspaceBinding();
+let mounted = true;
+function isCurrent() { return mounted && binding === currentWorkspaceBinding(); }
 const { t } = useI18n();
 const reviewedTitle = ref('');
 const langs = ['简体中文','English','繁體中文','Deutsch','Français','Italiano','Polski','Español','日本語','Русский']
@@ -133,7 +136,9 @@ const result = shallowRef<Imported>(), front = ref(''), back = ref(''), flip = r
 const output = computed(() => artView.value ? result.value?.card.picture_base64 : flip.value ? back.value : front.value);
 const error = ref(''), status = ref('');
 const processing = ref(false), translating = ref(false), translated = ref(false), copied = ref(false);
-watch(() => processing.value || translating.value, value => emit('working', value), { flush: 'sync' });
+watch(() => processing.value || translating.value, value => {
+  if (isCurrent()) emit('working', value);
+}, { flush: 'sync' });
 async function copyPrompt() {
   if (!result.value?.prompt) return;
   try {
@@ -176,8 +181,10 @@ async function useSample(value: string) {
   try {
     const res = await fetch('/api/localizer/core/' + value);
     if (!res.ok) throw new Error(tr('样本读取失败', 'Sample unavailable'));
+    const blob = await res.blob();
+    if (!isCurrent()) return;
     language.value = 'en';
-    await pick(new File([await res.blob()], value+'.webp', { type:'image/webp' }), value);
+    await pick(new File([blob], value+'.webp', { type:'image/webp' }), value);
   } catch (e) { error.value = String(e); } finally { processing.value = false; }
 }
 async function pick(selected?: File, id?: string) {
@@ -197,9 +204,12 @@ async function pick(selected?: File, id?: string) {
   kind.value = faction.value = code.value = season.value = '';
   await run();
 }
-onBeforeUnmount(() => URL.revokeObjectURL(source.value));
+onBeforeUnmount(() => {
+  mounted = false;
+  URL.revokeObjectURL(source.value);
+});
 async function run() {
-  if (!file.value) return;
+  if (!isCurrent() || !file.value) return;
   invalidate();
   processing.value = true;
   status.value = restore.value ? tr('正在识别并修复插画…','Recognizing and restoring…') : tr('正在识别…','Recognizing…');
@@ -209,8 +219,10 @@ async function run() {
     for (const [key, value] of Object.entries({ language:language.value, target:target.value,
       code:onlyOCR.value ? 'ocr' : code.value.trim(), kind:kind.value, faction:faction.value,
       season:season.value, restore:restore.value ? '1' : '0' })) form.append(key, value);
-    const data = (await httpClient.post<Imported>('/api/localizer/import', form,
-      {headers:{'Content-Type':'multipart/form-data'}, timeout:180000})).data.data!;
+    const data = await requestWorkspace<Imported>('/api/localizer/import', binding, {
+      method: 'POST', data: form, timeout: 180000,
+    });
+    if (!isCurrent()) return;
     kind.value = data.kind;
     faction.value = data.faction;
     season.value = data.season;
@@ -222,6 +234,7 @@ async function run() {
 async function render(data: Imported) {
   status.value = tr('正在合成卡牌…','Rendering…');
   const preview = await CardService.generateCard(data.card);
+  if (!isCurrent()) return;
   front.value = preview.image;
   back.value = data.kind === 'investigator' ? preview.back_image || '' : '';
   result.value = data;
@@ -231,11 +244,12 @@ async function render(data: Imported) {
 }
 
 async function applyTranslation(card: Record<string, any>, translation = true) {
-  if (!result.value || processing.value) return;
+  if (!isCurrent() || !result.value || processing.value) return;
   processing.value = true;
   error.value = '';
   try {
     await render({ ...result.value, card: card as Draft });
+    if (!isCurrent()) return;
     if (translation) translated.value = true;
     artView.value = flip.value = false;
   } catch (e) {
