@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: macos-26, target: arm64, spec: app-macos.spec, requirements: requirements-macos.txt}
+          - {os: macos-latest, target: arm64, spec: app-macos.spec, requirements: requirements-macos.txt}
           - {os: macos-26-intel, target: x86_64, spec: app-macos.spec, requirements: requirements-macos.txt}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -51,17 +51,29 @@ jobs:
           python -c "import server,webview; c=server.app.test_client(); assert c.get('/').status_code == 200; assert c.get('/api/recent-directories').json['data']['directories'] == []"
           python -c "from PIL import Image;import io; f=io.BytesIO(); Image.new('RGB',(16,16)).save(f,'AVIF'); f.seek(0); assert Image.open(f).size==(16,16)"
           python -m PyInstaller --clean --noconfirm --log-level WARN ${{ matrix.spec }}
-      - name: Build macOS disk image
-        if: runner.os == 'macOS'
+      - name: Verify native CPU
         run: |
-          lipo -verify_arch "$TARGET" 'dist/Arkham Card Maker.app/Contents/MacOS/Arkham Card Maker'
-          python .github/scripts/clean_bundle.py 'dist/Arkham Card Maker.app'
+          binary='dist/Arkham Card Maker.app/Contents/MacOS/Arkham Card Maker'
+          file "$binary"
+          lipo -archs "$binary" | grep -w "$TARGET"
+      - name: Inspect packaged resources and check for private files
+        run: |
+          python .github/scripts/clean_bundle.py 'dist/Arkham Card Maker.app' 2>&1 | tee "$RUNNER_TEMP/audit.log" || {
+            echo "::error::$(tail -1 "$RUNNER_TEMP/audit.log")"
+            exit 1
+          }
+      - name: Create macOS disk image
+        run: |
           dmg="artifacts/Arkham-Card-Maker-$VERSION-macos-$TARGET.dmg"
           mkdir -p image-root
           ditto 'dist/Arkham Card Maker.app' 'image-root/Arkham Card Maker.app'
           ln -s /Applications image-root/Applications
-          hdiutil create -volname "Arkham Card Maker" -srcfolder image-root -format UDZO "$dmg"
-          hdiutil verify "$dmg"
+          for attempt in 1 2 3; do
+            hdiutil create -ov -volname "Arkham Card Maker" -srcfolder image-root -format UDZO "$dmg" && break
+            sleep 6
+          done
+      - name: Verify macOS disk image
+        run: hdiutil verify "artifacts/Arkham-Card-Maker-$VERSION-macos-$TARGET.dmg"
       - uses: actions/upload-artifact@v4
         with:
           name: native-${{ matrix.target }}
